@@ -185,4 +185,3 @@ python sidecar/sidecar.py selftest
 - **Android:** Supports **crypt15** backups made with a **64-digit key**. Password-protected encrypted backups and `crypt12`/`crypt14` require the key file, which cannot be read without root.
 - **iPhone:** Requires a local backup made with Apple Devices or iTunes on this PC.
 - **Contact Names:** On Android, names come from `wa.db` when included in the backup (WhatsApp 2.26+). Otherwise, provide a `.vcf` exported from your phone's Contacts app or Google Contacts (**Contact names → Add .vcf**, or `--contacts-vcf` / `--country-code` on the engine) to match names to phone numbers offline. Without either, chats display phone numbers. Tests: `python -I sidecar/tests/test_vcard.py`.
-- `KnugiHK/WhatsApp-Chat-Exporter` is bundled in the engine (`--engine auto`) but not offered in the UI because its HTML template loads Tailwind from a CDN, which breaks offline viewing.
