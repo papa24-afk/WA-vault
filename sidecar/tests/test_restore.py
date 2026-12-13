@@ -1,0 +1,205 @@
+"""End-to-end restore tests without real devices.
+
+    python -I sidecar/tests/test_restore.py      (from the wa-vault folder, with sidecar/.deps on sys.path)
+
+1. selftest: Android + iPhone backups, iPhone with a restorable copy.
+2. iPhone restore into a sandboxed MobileSync folder (the real one is never touched).
+3. Android restore onto a simulated phone file system (FakePhone maps device paths to a temp dir).
+"""
+import argparse
+import hashlib
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+from contextlib import redirect_stdout
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(HERE), str(HERE / ".deps")]
+import sidecar  # noqa: E402
+from wavault import protocol  # noqa: E402
+
+PASS, FAIL = [], []
+
+
+def check(name, cond, detail=""):
+    (PASS if cond else FAIL).append(name)
+    print(f"  {'PASS' if cond else 'FAIL'}  {name}{('  — ' + detail) if detail and not cond else ''}")
+
+
+def run(fn, ns):
+    """Run an engine command, capturing its JSON events."""
+    buf = io.StringIO()
+    protocol._out = buf
+    try:
+        rc = fn(ns)
+    finally:
+        protocol._out = sys.stdout
+    events = [json.loads(l) for l in buf.getvalue().splitlines() if l.strip()]
+    return rc, events
+
+
+def tree_hash(root: Path) -> dict:
+    return {str(p.relative_to(root)).replace("\\", "/"): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+# ------------------------------------------------------------------ 1. selftest
+print("1) selftest (Android + iPhone with restorable copy)")
+out = Path(tempfile.mkdtemp(prefix="wv-t-"))
+rc, ev = run(sidecar.cmd_selftest, argparse.Namespace(which="all", out=str(out), engine="builtin"))
+done = [e for e in ev if e["type"] == "done"]
+check("both pipelines finished", rc == 0 and len(done) == 2, str([e.get("message") for e in ev if e["type"] == "error"]))
+ios_job = next(Path(e["jobDir"]) for e in done if e.get("platform") == "ios")
+check("iPhone archive contains restorable backup copy", (ios_job / "iPhoneBackup").is_dir()
+      and any((ios_job / "iPhoneBackup").glob("*/Manifest.db")))
+
+# ------------------------------------------------------------------ 2. iPhone restore (sandboxed)
+print("2) iPhone restore into a sandboxed Apple backup folder")
+sandbox = Path(tempfile.mkdtemp(prefix="wv-home-"))
+old_env = {k: os.environ.get(k) for k in ("USERPROFILE", "APPDATA")}
+os.environ["USERPROFILE"], os.environ["APPDATA"] = str(sandbox / "home"), str(sandbox / "appdata")
+try:
+    udid = next((ios_job / "iPhoneBackup").iterdir()).name
+    mobilesync = sandbox / "home" / "Apple" / "MobileSync" / "Backup"
+    (mobilesync / udid).mkdir(parents=True)
+    (mobilesync / udid / "NEWER-BACKUP-MARKER").write_text("current backup that must not be lost")
+    rc, ev = run(sidecar.cmd_restore, argparse.Namespace(job=str(ios_job), adb=None, serial=None, variant=None, media=True))
+    d = next((e for e in ev if e["type"] == "done"), None)
+    check("restore finished", rc == 0 and d is not None, str([e.get("message") for e in ev if e["type"] == "error"]))
+    check("saved backup is back in MobileSync, byte-identical",
+          tree_hash(mobilesync / udid) == tree_hash(ios_job / "iPhoneBackup" / udid))
+    aside = [p for p in mobilesync.iterdir() if p.name.startswith(udid + "-before-wavault-")]
+    check("current backup was set aside, not deleted",
+          len(aside) == 1 and (aside[0] / "NEWER-BACKUP-MARKER").is_file())
+finally:
+    for k, v in old_env.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+
+
+# ------------------------------------------------------------------ 3. Android restore onto a simulated phone
+print("3) Android restore onto a simulated phone (WhatsApp 2.26 layout)")
+
+
+class FakePhone:
+    """Implements the Adb methods restore uses, backed by a folder that stands in for /sdcard."""
+
+    def __init__(self, fs: Path):
+        self.fs = fs
+        self.log = []
+
+    def _p(self, remote: str) -> Path:
+        return self.fs / remote.lstrip("/")
+
+    def state(self): return "device"
+    def wait_for_device(self, timeout, on_tick=None): return True
+    def installed(self, pkg): return pkg == "com.whatsapp"
+    def exists(self, path): return self._p(path).exists()
+    def list_dir(self, path):
+        p = self._p(path)
+        return sorted(x.name for x in p.iterdir()) if p.is_dir() else []
+    def mkdirs(self, path): self._p(path).mkdir(parents=True, exist_ok=True)
+    def whatsapp_root(self, variant): return "/sdcard/Android/media/com.whatsapp/WhatsApp"
+    def data_roots(self, root):
+        acc = self._p(root) / "accounts"
+        return ([f"{root}/accounts/{a.name}" for a in sorted(acc.iterdir()) if a.name.isdigit()] if acc.is_dir() else []) + [root]
+
+    def shell(self, cmd):
+        self.log.append(cmd)
+        import shlex
+        parts = shlex.split(cmd)
+        if parts[0] == "mv":
+            self._p(parts[1]).rename(self._p(parts[2]))
+        elif parts[0] == "touch":
+            os.utime(self._p(parts[1]), None)
+        return ""
+
+    def pull(self, remote, local, on_poll=None):
+        src, dst = self._p(remote), Path(local)
+        if src.is_dir():
+            shutil.copytree(src, dst / src.name, dirs_exist_ok=True)
+        else:
+            shutil.copy2(src, dst)
+        return 0, ""
+
+    def push(self, local, remote, on_poll=None):
+        src = Path(local)
+        if src.is_dir():
+            shutil.copytree(src, self._p(remote) / src.name, dirs_exist_ok=True)
+        else:
+            self._p(remote).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, self._p(remote))
+        return 0, ""
+
+
+phone = Path(tempfile.mkdtemp(prefix="wv-phone-"))
+wa = phone / "sdcard/Android/media/com.whatsapp/WhatsApp"
+(wa / "accounts/1001/Databases").mkdir(parents=True)
+(wa / "Databases").mkdir(parents=True)
+(wa / "accounts/1001/Databases/msgstore.db.crypt15").write_bytes(b"PHONE-CURRENT-BACKUP")
+(wa / "Databases/msgstore-2026-09-25.1.db.crypt14").write_bytes(b"OLD-DATED-BACKUP")
+
+# Build an Android archive the way a real backup would leave it.
+job = Path(tempfile.mkdtemp(prefix="wv-job-"))
+(job / "WhatsApp/Databases").mkdir(parents=True)
+(job / "WhatsApp/Backups/Stickers").mkdir(parents=True)
+(job / "WhatsApp/Media/WhatsApp Images").mkdir(parents=True)
+(job / "WhatsApp/Databases/msgstore.db.crypt15").write_bytes(b"ARCHIVED-BACKUP" * 100)
+(job / "WhatsApp/Backups/wa.db.crypt15").write_bytes(b"CONTACTS")
+(job / "WhatsApp/Backups/Stickers/s.webp.crypt15").write_bytes(b"STICKER")
+(job / "WhatsApp/Media/WhatsApp Images/IMG-1.jpg").write_bytes(b"JPEG" * 50)
+(job / "manifest.json").write_text(json.dumps({"platform": "android", "device": {
+    "variant": "whatsapp", "remoteRoot": "/sdcard/Android/media/com.whatsapp/WhatsApp/accounts/1001"}}))
+
+fake = FakePhone(phone)
+real_adb, real_find = sidecar.Adb, sidecar.adbmod.find_adb
+sidecar.Adb = lambda path, serial=None: fake
+sidecar.adbmod.find_adb = lambda explicit=None: "fake-adb"
+try:
+    rc, ev = run(sidecar.cmd_restore, argparse.Namespace(job=str(job), adb=None, serial=None, variant=None, media=True))
+finally:
+    sidecar.Adb, sidecar.adbmod.find_adb = real_adb, real_find
+d = next((e for e in ev if e["type"] == "done"), None)
+check("restore finished", rc == 0 and d is not None, str([e.get("message") for e in ev if e["type"] == "error"]))
+
+acct = wa / "accounts/1001"
+check("archived backup is now msgstore.db.crypt15 in accounts/1001",
+      (acct / "Databases/msgstore.db.crypt15").read_bytes() == b"ARCHIVED-BACKUP" * 100)
+check("…and in the classic Databases folder too",
+      (wa / "Databases/msgstore.db.crypt15").read_bytes() == b"ARCHIVED-BACKUP" * 100)
+check("phone's previous backups renamed, not deleted",
+      (acct / "Databases/msgstore.db.crypt15.wavault-old").read_bytes() == b"PHONE-CURRENT-BACKUP"
+      and (wa / "Databases/msgstore-2026-09-25.1.db.crypt14.wavault-old").is_file())
+safety = Path(d["safetyDir"]) if d and d.get("safetyDir") else None
+check("safety copy of the phone's backup saved on the PC",
+      safety is not None and any(p.read_bytes() == b"PHONE-CURRENT-BACKUP" for p in safety.rglob("msgstore.db.crypt15")))
+check("Backups folder (contacts, stickers) restored",
+      (acct / "Backups/wa.db.crypt15").is_file() and (acct / "Backups/Stickers/s.webp.crypt15").is_file())
+check("media restored into accounts/1001/Media",
+      (acct / "Media/WhatsApp Images/IMG-1.jpg").read_bytes() == b"JPEG" * 50)
+check("restored backup marked as newest on the phone", any(c.startswith("touch") for c in fake.log))
+
+# Refuses cleanly when WhatsApp isn't installed
+fake2 = FakePhone(Path(tempfile.mkdtemp(prefix="wv-phone2-")))
+fake2.installed = lambda pkg: False
+sidecar.Adb = lambda path, serial=None: fake2
+sidecar.adbmod.find_adb = lambda explicit=None: "fake-adb"
+try:
+    rc2 = None
+    try:
+        run(sidecar.cmd_restore, argparse.Namespace(job=str(job), adb=None, serial=None, variant=None, media=True))
+    except sidecar.AdbError as e:
+        rc2 = str(e)
+finally:
+    sidecar.Adb, sidecar.adbmod.find_adb = real_adb, real_find
+check("refuses with a clear message if WhatsApp isn't installed", bool(rc2) and "isn't installed" in rc2, str(rc2))
+
+print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
+sys.exit(1 if FAIL else 0)

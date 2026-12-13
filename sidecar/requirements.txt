@@ -1,0 +1,6 @@
+pycryptodome>=3.20
+# Optional second export engine (KnugiHK/WhatsApp-Chat-Exporter). WA-Vault falls back
+# to its built-in renderer if this is missing or fails.
+whatsapp-chat-exporter>=0.13
+iphone_backup_decrypt>=0.9
+pyinstaller>=6.10

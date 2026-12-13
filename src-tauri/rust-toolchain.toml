@@ -1,0 +1,3 @@
+[toolchain]
+# GNU works out of the box (rustup ships a self-contained linker); no Visual Studio needed.
+channel = "stable-x86_64-pc-windows-gnu"

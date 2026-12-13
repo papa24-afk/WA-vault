@@ -1,0 +1,23 @@
+1 ICON "../src-tauri/icons/icon.ico"
+
+1 VERSIONINFO
+FILEVERSION 1,1,0,0
+PRODUCTVERSION 1,1,0,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "WA-Vault"
+      VALUE "FileDescription", "WA-Vault - offline WhatsApp backup & viewer"
+      VALUE "FileVersion", "1.1.0"
+      VALUE "ProductName", "WA-Vault"
+      VALUE "ProductVersion", "1.1.0"
+      VALUE "OriginalFilename", "WA-Vault.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
