@@ -14,7 +14,10 @@ export interface AndroidVariant { id: "whatsapp" | "business"; root: string; bac
 export interface AndroidDevice {
   serial: string; state: string; model?: string; manufacturer?: string; android?: string; sdk?: string;
   variants?: AndroidVariant[];
+  /** Connected over Wi-Fi. `aliases`: other connections to this same phone. */
+  wireless?: boolean; aliases?: string[];
 }
+export interface WirelessServices { pairing: { name: string; address: string }[]; connect: { name: string; address: string }[] }
 export interface IosBackupInfo {
   path: string; deviceName: string; product: string; iosVersion: string; encrypted: boolean; lastBackup: number;
   size?: number; udid?: string;
@@ -44,7 +47,7 @@ export interface RestoreOptions { jobDir: string; serial?: string | null; includ
 
 export const STAGE_ORDER: Record<Platform, { id: StageId; label: string; hint: string; weight: number }[]> = {
   android: [
-    { id: "extract_db", label: "Extracting database", hint: "Copying msgstore.db.crypt15 over USB", weight: 8 },
+    { id: "extract_db", label: "Extracting database", hint: "Copying msgstore.db.crypt15 from the phone", weight: 8 },
     { id: "decrypt", label: "Decrypting", hint: "AES-256-GCM with your 64-digit key", weight: 7 },
     { id: "pull_media", label: "Pulling media", hint: "Photos, videos, voice notes, documents", weight: 55 },
     { id: "export", label: "Building archive", hint: "Rendering your offline viewer", weight: 30 },
@@ -61,6 +64,10 @@ export const STAGE_ORDER: Record<Platform, { id: StageId; label: string; hint: s
 /* ------------------------------------------------------------------ commands */
 export const api = {
   detect: () => invoke<{ adb: string; devices: AndroidDevice[] }>("detect_devices"),
+  wirelessScan: () => invoke<WirelessServices>("wireless_scan"),
+  /** serial is null when pairing worked but the phone still has to be connected by address. */
+  wirelessConnect: (opts: { pair?: string; code?: string; address?: string }) =>
+    invoke<{ paired: boolean; serial: string | null }>("wireless_connect", { opts }),
   scanIos: (path?: string) => invoke<{ roots: string[]; backups: IosBackupInfo[] }>("scan_ios_backups", { path: path ?? null }),
   start: (opts: BackupOptions) => invoke<void>("start_backup", { opts }),
   restore: (opts: RestoreOptions) => invoke<void>("start_restore", { opts }),
@@ -70,6 +77,10 @@ export const api = {
   openArchive: (path: string) => invoke<void>("open_archive", { path }),
   reveal: (path: string) => invoke<void>("reveal_path", { path }),
 };
+
+/** The phone the user just connected (by any of its serials), else the first usable one. */
+export const pickDevice = (ready: AndroidDevice[], serial?: string | null): AndroidDevice | undefined =>
+  ready.find((d) => d.serial === serial || (!!serial && d.aliases?.includes(serial))) ?? ready[0];
 
 export async function pickFile(filters: { name: string; extensions: string[] }[]) {
   const { open } = await import("@tauri-apps/plugin-dialog");

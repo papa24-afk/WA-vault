@@ -54,7 +54,7 @@ fn runtime(app: &AppHandle) -> Result<&'static embedded::Runtime, String> {
 /// Engine command with `--adb <embedded adb>` appended for subcommands that talk to phones.
 fn engine(app: &AppHandle, mut args: Vec<String>) -> Result<Command, String> {
     let rt = runtime(app)?;
-    if matches!(args.first().map(String::as_str), Some("detect") | Some("backup") | Some("restore")) {
+    if matches!(args.first().map(String::as_str), Some("detect") | Some("backup") | Some("restore") | Some("wireless-scan") | Some("wireless-connect")) {
         args.extend(["--adb".into(), rt.adb.to_string_lossy().into_owned()]);
     }
     Ok(app.shell().command(&rt.engine).args(args))
@@ -82,22 +82,33 @@ fn parse_line(bytes: &[u8]) -> Option<Value> {
 }
 
 /// Run a short-lived engine command and return the first event of `want` type.
-async fn run_once(app: &AppHandle, args: Vec<String>, want: &str) -> Result<Value, String> {
-    let out = engine(app, args)?
-        .output()
-        .await
+/// `stdin` is for secrets, which must not appear in the process list.
+async fn run_once(app: &AppHandle, args: Vec<String>, stdin: Option<String>, want: &str) -> Result<Value, String> {
+    let (mut rx, mut child) = engine(app, args)?
+        .spawn()
         .map_err(|e| format!("Could not start the WA-Vault engine: {e}"))?;
-    let mut error = None;
-    for line in out.stdout.split(|b| *b == b'\n') {
-        if let Some(v) = parse_line(line) {
-            match v["type"].as_str() {
-                Some(t) if t == want => return Ok(v),
-                Some("error") => error = v["message"].as_str().map(str::to_owned),
-                _ => {}
+    if let Some(line) = stdin {
+        child.write(format!("{line}\n").as_bytes()).map_err(|e| e.to_string())?;
+    }
+    let (mut found, mut error, mut stderr) = (None, None, String::new());
+    // Each Stdout event is one line. Read to the end so the engine always exits cleanly.
+    while let Some(ev) = rx.recv().await {
+        match ev {
+            CommandEvent::Stdout(bytes) => {
+                if let Some(v) = parse_line(&bytes) {
+                    match v["type"].as_str() {
+                        Some(t) if t == want => found = Some(v),
+                        Some("error") => error = v["message"].as_str().map(str::to_owned),
+                        _ => {}
+                    }
+                }
             }
+            CommandEvent::Stderr(bytes) => stderr.push_str(&String::from_utf8_lossy(&bytes)),
+            CommandEvent::Terminated(_) => break,
+            _ => {}
         }
     }
-    Err(error.unwrap_or_else(|| format!("The engine returned no result. {}", String::from_utf8_lossy(&out.stderr).trim())))
+    found.ok_or_else(|| error.unwrap_or_else(|| format!("The engine returned no result. {}", stderr.trim())))
 }
 
 /// PyInstaller --onefile = bootloader + interpreter child (+ adb grandchildren):
@@ -117,7 +128,35 @@ fn kill_tree(child: CommandChild) {
 // ------------------------------------------------------------------ commands
 #[tauri::command]
 async fn detect_devices(app: AppHandle) -> Result<Value, String> {
-    run_once(&app, vec!["detect".to_string()], "devices").await
+    run_once(&app, vec!["detect".to_string()], None, "devices").await
+}
+
+/// Phones on this Wi-Fi that have Wireless debugging on (found by ADB over mDNS).
+#[tauri::command]
+async fn wireless_scan(app: AppHandle) -> Result<Value, String> {
+    run_once(&app, vec!["wireless-scan".to_string()], None, "wireless-services").await
+}
+
+#[derive(Deserialize)]
+struct WirelessOptions {
+    /// Address in the phone's pairing window; needs `code`.
+    pair: Option<String>,
+    code: Option<String>,
+    /// Address on the Wireless debugging screen, for a phone that is already paired.
+    address: Option<String>,
+}
+
+#[tauri::command]
+async fn wireless_connect(app: AppHandle, opts: WirelessOptions) -> Result<Value, String> {
+    let mut args = vec!["wireless-connect".to_string()];
+    // "--flag=value", so whatever was typed can never be read as another option.
+    if let Some(p) = opts.pair.as_ref().filter(|s| !s.is_empty()) {
+        args.push(format!("--pair={p}"));
+    }
+    if let Some(a) = opts.address.as_ref().filter(|s| !s.is_empty()) {
+        args.push(format!("--address={a}"));
+    }
+    run_once(&app, args, opts.code, "wireless").await
 }
 
 #[tauri::command]
@@ -126,7 +165,7 @@ async fn scan_ios_backups(app: AppHandle, path: Option<String>) -> Result<Value,
     if let Some(p) = path.filter(|p| !p.is_empty()) {
         args.extend(["--path".into(), p]);
     }
-    run_once(&app, args, "ios-backups").await
+    run_once(&app, args, None, "ios-backups").await
 }
 
 /// Spawn the engine and relay its events on `event` until it exits.
@@ -338,6 +377,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             detect_devices,
+            wireless_scan,
+            wireless_connect,
             scan_ios_backups,
             start_backup,
             start_restore,

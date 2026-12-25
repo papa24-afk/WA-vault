@@ -24,11 +24,19 @@ VARIANTS = {
     "business": ("com.whatsapp.w4b", "WhatsApp Business"),
 }
 
+# `adb devices` line. Serials can contain spaces: a phone found twice over Wi-Fi is "adb-XYZ (2)._adb-tls-connect._tcp".
+DEVICE_RE = re.compile(r"^(\S.*?)\s+(device|offline|unauthorized|authorizing|connecting|recovery|sideload|bootloader|host|no permissions)\b(.*)$")
+IP_SERIAL_RE = re.compile(r"^\d+\.\d+\.\d+\.\d+:\d+$")
+
 BACKUP_RE = re.compile(r"^msgstore(?:-(\d{4}-\d{2}-\d{2})\.\d+)?\.db\.crypt(\d+)$")
 
 
 class AdbError(RuntimeError):
     pass
+
+
+def is_wireless(serial: Optional[str]) -> bool:
+    return bool(serial) and (bool(IP_SERIAL_RE.match(serial)) or "._adb-tls-connect." in serial)
 
 
 def _app_dir() -> Path:
@@ -126,11 +134,11 @@ class Adb:
         out = self.run("devices", "-l", timeout=20)
         devices = []
         for line in out.splitlines()[1:]:
-            parts = line.split()
-            if len(parts) < 2:
+            m = DEVICE_RE.match(line)
+            if not m:
                 continue
-            extra = dict(p.split(":", 1) for p in parts[2:] if ":" in p)
-            devices.append({"serial": parts[0], "state": parts[1], **extra})
+            extra = dict(p.split(":", 1) for p in m.group(3).split() if ":" in p)
+            devices.append({**extra, "serial": m.group(1), "state": m.group(2)})
         return devices
 
     def state(self) -> str:
@@ -142,11 +150,17 @@ class Adb:
         return out if out in ("device", "unauthorized", "offline", "recovery") else "missing"
 
     def wait_for_device(self, timeout: float, on_tick: Optional[Callable[[float], None]] = None) -> bool:
-        """Poll until the phone is back (USB cables do drop). Returns False on timeout."""
+        """Poll until the phone is back (cables and Wi-Fi do drop). Returns False on timeout."""
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             if self.state() == "device":
                 return True
+            if self.serial and IP_SERIAL_RE.match(self.serial):
+                # adb only re-finds phones it discovered itself; ones added by address need a nudge.
+                try:
+                    self.run("connect", self.serial, timeout=10, check=False)
+                except AdbError:
+                    pass
             if on_tick:
                 on_tick(end - time.monotonic())
             time.sleep(2)

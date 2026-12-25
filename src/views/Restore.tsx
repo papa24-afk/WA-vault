@@ -2,11 +2,12 @@ import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ChevronLeft, Smartphone, Usb, RefreshCw, KeyRound, Phone, ShieldCheck, Check, Square, AlertTriangle,
-  XCircle, RotateCcw, FolderOpen, Download, MonitorSmartphone, Link2, Minus, ArrowRight,
+  XCircle, RotateCcw, FolderOpen, Download, MonitorSmartphone, Link2, Minus, ArrowRight, Wifi,
 } from "lucide-react";
-import { Badge, Button, Callout, Group, Row, Spinner, Switch } from "../components/ui";
+import { Badge, Button, Callout, Group, Row, Segmented, Spinner, Switch } from "../components/ui";
+import WirelessConnect from "../components/WirelessConnect";
 import { LogConsole } from "./backup/Progress";
-import { api, isTauri, useRestoreRun, type AndroidDevice, type Archive } from "../lib/engine";
+import { api, isTauri, pickDevice, useRestoreRun, type AndroidDevice, type Archive } from "../lib/engine";
 import { cx, fmtBytes, fmtDate, fmtDuration } from "../lib/format";
 
 type Conn = "idle" | "scanning" | "none" | "unauthorized" | "ready" | "error";
@@ -65,6 +66,7 @@ export default function Restore({ archive, onBack }: { archive: Archive; onBack:
   const run = useRestoreRun();
   const [conn, setConn] = useState<Conn>("idle");
   const [device, setDevice] = useState<AndroidDevice | null>(null);
+  const [via, setVia] = useState<"usb" | "wifi">("usb");
   const [connErr, setConnErr] = useState("");
   const [agree, setAgree] = useState(false);
   const [media, setMedia] = useState(true);
@@ -73,12 +75,12 @@ export default function Restore({ archive, onBack }: { archive: Archive; onBack:
   const started = s.running || !!s.result || !!s.error || s.cancelled;
   const name = archive.device?.name || archive.folder;
 
-  const connect = async () => {
+  const connect = async (want?: string) => {
     setConn("scanning");
     try {
       const res = isTauri ? await api.detect()
         : await new Promise<{ devices: AndroidDevice[] }>((r) => setTimeout(() => r({ devices: [{ serial: "R5CT30XXXXX", state: "device", manufacturer: "samsung", model: "Galaxy S23", android: "15" }] }), 900));
-      const ready = res.devices.find((d) => d.state === "device");
+      const ready = pickDevice(res.devices.filter((d) => d.state === "device"), want);
       if (ready) { setDevice(ready); setConn("ready"); }
       else setConn(res.devices.some((d) => d.state === "unauthorized") ? "unauthorized" : "none");
       setConnErr("");
@@ -129,9 +131,15 @@ export default function Restore({ archive, onBack }: { archive: Archive; onBack:
                     New phone: install WhatsApp from the Play Store and <b>don't open it</b>. Already set up on this phone? Go to
                     <b> Settings → Apps → WhatsApp → Storage → Clear data</b>; chats that aren't in this backup will be gone.
                   </Step>
-                  <Step n={4} title="Connect with USB debugging on" done={conn === "ready"}>The same setup as for backing up.</Step>
+                  <Step n={4} title="Connect with USB or Wireless debugging on" done={conn === "ready"}>The same setup as for backing up.</Step>
                 </Group>
 
+                {conn !== "ready" && (
+                  <Segmented layoutId="restore-via" value={via} onChange={setVia} options={[{ value: "usb", label: "USB cable" }, { value: "wifi", label: "Wi-Fi" }]} />
+                )}
+                {via === "wifi" && conn !== "ready" && conn !== "scanning" ? (
+                  <div className="surface flex max-w-[460px] flex-col rounded-2xl p-5"><WirelessConnect onConnected={connect} /></div>
+                ) : (
                 <div className="surface flex items-center gap-4 rounded-2xl p-4">
                   <span className={cx("grid size-10 place-items-center rounded-xl", conn === "ready" ? "bg-android/10 text-android" : "bg-white/[0.05] text-fg-3")}>
                     {conn === "ready" ? <Smartphone className="size-5" /> : <Usb className="size-5" />}
@@ -148,10 +156,11 @@ export default function Restore({ archive, onBack }: { archive: Archive; onBack:
                       }[conn]}</div>
                     )}
                   </div>
-                  {conn === "ready" ? <Badge tone="accent" dot>Connected</Badge>
-                    : <Button variant={conn === "idle" ? "primary" : "secondary"} icon={conn === "idle" ? Usb : RefreshCw} loading={conn === "scanning"} onClick={connect}>
+                  {conn === "ready" ? <Badge tone="accent">{device?.wireless ? <Wifi className="size-3" /> : <Usb className="size-3" />}Connected</Badge>
+                    : <Button variant={conn === "idle" ? "primary" : "secondary"} icon={conn === "idle" ? Usb : RefreshCw} loading={conn === "scanning"} onClick={() => connect()}>
                         {conn === "idle" ? "Connect via USB" : "Try again"}</Button>}
                 </div>
+                )}
 
                 <Group>
                   <Row icon={Download} tint="linear-gradient(180deg,#a578f7,#7a48e0)" title="Copy media too" detail="Photos, videos and voice notes saved in this archive">

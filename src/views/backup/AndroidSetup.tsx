@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Usb, Smartphone, RefreshCw, Hand, AlertTriangle, CheckCircle2, Images, CircleDashed, Database, ChevronLeft,
-  Play, FileLock2, FolderOpen, Clock, Contact, X,
+  Play, FileLock2, FolderOpen, Clock, Contact, X, Wifi,
 } from "lucide-react";
 import KeyInput from "../../components/KeyInput";
+import WirelessConnect from "../../components/WirelessConnect";
 import { Badge, Button, Callout, Group, PageHeader, Row, Segmented, Switch, stagger, Mono } from "../../components/ui";
-import { api, isTauri, pickFile, pickFolder, type AndroidDevice, type BackupOptions } from "../../lib/engine";
+import { api, isTauri, pickDevice, pickFile, pickFolder, type AndroidDevice, type BackupOptions } from "../../lib/engine";
 import type { Settings } from "../../lib/settings";
 import { cleanKey, cx, fmtAge, fmtBytes } from "../../lib/format";
 
@@ -40,14 +41,14 @@ export default function AndroidSetup({ settings, onBack, onStart }: {
   const [vcf, setVcf] = useState("");
   const poll = useRef<number | undefined>(undefined);
 
-  const scan = async (quiet = false) => {
+  const scan = async (quiet = false, want = serial) => {
     if (!quiet) setConn("scanning");
     try {
       const res = isTauri ? await api.detect() : await new Promise<typeof DEMO>((r) => setTimeout(() => r(DEMO), 1200));
       const ready = res.devices.filter((d) => d.state === "device");
       setDevices(ready);
       if (ready.length) {
-        const pick = ready.find((d) => d.serial === serial) ?? ready[0];
+        const pick = pickDevice(ready, want)!;
         setSerial(pick.serial);
         const v = pick.variants?.find((x) => x.backup) ?? pick.variants?.[0];
         if (v) setVariant(v.id);
@@ -102,7 +103,7 @@ export default function AndroidSetup({ settings, onBack, onStart }: {
             {source === "phone" ? (
               <motion.div key="phone" className="flex flex-1 flex-col" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
                 <PhonePanel conn={conn} error={error} device={device} devices={devices} variant={variant}
-                  onVariant={setVariant} onSerial={setSerial} onScan={() => scan()} />
+                  onVariant={setVariant} onSerial={setSerial} onScan={() => scan()} onWireless={(s) => scan(false, s)} />
               </motion.div>
             ) : (
               <motion.div key="files" className="flex flex-1 flex-col gap-3" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
@@ -121,7 +122,7 @@ export default function AndroidSetup({ settings, onBack, onStart }: {
       <motion.div {...stagger(2)} className="mt-6 grid grid-cols-2 gap-5">
         <Group title="Include">
           <Row icon={Images} tint="linear-gradient(180deg,#a578f7,#7a48e0)" title="Photos, videos & voice notes"
-            detail={source === "files" ? "Uses the WhatsApp folder you picked" : "Copied over USB; can take a while"}>
+            detail={source === "files" ? "Uses the WhatsApp folder you picked" : device?.wireless ? "Copied over Wi-Fi; a USB cable is faster for large libraries" : "Copied over USB; can take a while"}>
             <Switch checked={source === "phone" ? media : !!localMedia} disabled={source === "files"} onChange={setMedia} label="Include media" />
           </Row>
           <Row icon={CircleDashed} tint="linear-gradient(180deg,#5ec9d9,#2a95a8)" title="Saved statuses" detail="The .Statuses folder">
@@ -156,10 +157,12 @@ export default function AndroidSetup({ settings, onBack, onStart }: {
 }
 
 /* ------------------------------------------------------------------ phone panel */
-function PhonePanel({ conn, error, device, devices, variant, onVariant, onSerial, onScan }: {
+function PhonePanel({ conn, error, device, devices, variant, onVariant, onSerial, onScan, onWireless }: {
   conn: Conn; error: string; device?: AndroidDevice; devices: AndroidDevice[]; variant: "whatsapp" | "business";
   onVariant: (v: "whatsapp" | "business") => void; onSerial: (s: string) => void; onScan: () => void;
+  onWireless: (serial: string) => void;
 }) {
+  const [via, setVia] = useState<"usb" | "wifi">("usb");
   const v = device?.variants?.find((x) => x.id === variant);
   const backup = v?.backup;
   const stale = (backup?.ageHours ?? 0) > 24;
@@ -167,14 +170,23 @@ function PhonePanel({ conn, error, device, devices, variant, onVariant, onSerial
   if (conn !== "ready" || !device) {
     const copy: Record<Exclude<Conn, "ready">, { title: string; text: string }> = {
       idle: { title: "Connect your phone", text: "Plug it in with a data cable and make sure USB debugging is on." },
-      scanning: { title: "Looking for your phone…", text: "Starting ADB and checking USB devices." },
+      scanning: { title: "Looking for your phone…", text: "Starting ADB and checking for devices." },
       waiting: { title: "No phone found yet", text: "Plug it in and unlock it. WA-Vault keeps checking automatically." },
       unauthorized: { title: "Check your phone", text: "Tap Allow on the “Allow USB debugging?” prompt. Tick “Always allow from this computer”." },
       error: { title: "Couldn't talk to ADB", text: error },
     };
     const c = copy[conn as Exclude<Conn, "ready">];
+    const picker = (
+      <div className="mb-4 self-center">
+        <Segmented layoutId="conn-via" value={via} onChange={setVia} options={[{ value: "usb", label: "USB cable" }, { value: "wifi", label: "Wi-Fi" }]} />
+      </div>
+    );
+    if (via === "wifi" && conn !== "scanning") {
+      return <div className="flex flex-1 flex-col">{picker}<WirelessConnect onConnected={onWireless} /></div>;
+    }
     return (
       <div className="flex flex-1 flex-col">
+        {picker}
         <div className="flex flex-1 flex-col items-center justify-center text-center">
           <div className="relative mb-4 grid size-14 place-items-center">
             {(conn === "waiting" || conn === "unauthorized" || conn === "scanning") && (
@@ -205,15 +217,15 @@ function PhonePanel({ conn, error, device, devices, variant, onVariant, onSerial
         </span>
         <div className="min-w-0 flex-1">
           <div className="truncate text-[14px] font-semibold capitalize">{[device.manufacturer, device.model].filter(Boolean).join(" ")}</div>
-          <div className="text-[12px] text-fg-3">Android {device.android} · <span className="font-mono">{device.serial}</span></div>
+          <div className="truncate text-[12px] text-fg-3" title={device.serial}>Android {device.android} · <span className="font-mono">{device.serial}</span></div>
         </div>
-        <Badge tone="accent" dot>Connected</Badge>
+        <Badge tone="accent">{device.wireless ? <Wifi className="size-3" /> : <Usb className="size-3" />}Connected</Badge>
       </div>
 
       {devices.length > 1 && (
         <select value={device.serial} onChange={(e) => onSerial(e.target.value)}
           className="mt-3 h-8 rounded-lg bg-raised px-2 text-[12.5px] shadow-[inset_0_0_0_1px_var(--color-line-strong)]">
-          {devices.map((d) => <option key={d.serial} value={d.serial}>{d.model || d.serial}</option>)}
+          {devices.map((d) => <option key={d.serial} value={d.serial}>{d.model || d.serial}{d.wireless ? " (Wi-Fi)" : ""}</option>)}
         </select>
       )}
 

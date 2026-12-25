@@ -9,7 +9,7 @@ const CARDS = [
   {
     id: "android" as Platform, title: "Android", art: AndroidPhone, glow: "rgb(61 220 132 / 0.75)", wash: "rgb(61 220 132 / 0.10)",
     blurb: "Pull the encrypted backup straight off your phone.",
-    points: [{ icon: Usb, text: "USB cable + USB debugging" }, { icon: KeyRound, text: "Your 64-digit backup key" }],
+    points: [{ icon: Usb, text: "USB cable or Wi-Fi" }, { icon: KeyRound, text: "Your 64-digit backup key" }],
   },
   {
     id: "ios" as Platform, title: "iPhone", art: IPhone, glow: "rgb(228 228 231 / 0.7)", wash: "rgb(160 190 255 / 0.08)",

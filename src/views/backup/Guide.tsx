@@ -46,7 +46,7 @@ const ANDROID: GuideStep[] = [
   {
     title: "Turn on USB debugging", short: "USB debugging",
     body: <>Go to <b>Settings → System → Developer options</b> (on Samsung it's at the bottom of Settings) and switch on <b>USB debugging</b>.</>,
-    tip: <>You can switch it off again when you're done. WA-Vault only reads files; it never installs anything on your phone.</>,
+    tip: <>No cable? On Android 11+ turn on <b>Wireless debugging</b> just below it instead. You can switch either off again when you're done. WA-Vault only reads files; it never installs anything on your phone.</>,
     mock: { app: "settings", path: ["Settings", "Developer options"], rows: [
       { label: "Stay awake", toggle: false },
       { label: "USB debugging", detail: "Debug mode when USB is connected", toggle: true, hot: true },
@@ -54,8 +54,8 @@ const ANDROID: GuideStep[] = [
     ] },
   },
   {
-    title: "Plug in and allow this computer", short: "Plug in & Allow",
-    body: <>Connect the phone with a <b>data</b> USB cable and unlock it. A prompt appears: tick <b>“Always allow from this computer”</b> and tap <b>Allow</b>.</>,
+    title: "Plug in and allow this computer (or use Wi-Fi)", short: "Plug in & Allow",
+    body: <>Connect the phone with a <b>data</b> USB cable and unlock it. A prompt appears: tick <b>“Always allow from this computer”</b> and tap <b>Allow</b>. Using Wi-Fi? Skip this step and choose <b>Wi-Fi</b> on the next screen.</>,
     tip: <>No prompt? Try another cable (many are charge-only) or another USB port, then unplug and plug back in.</>,
     mock: { app: "prompt", path: [], rows: [], prompt: { title: "Allow USB debugging?", text: "The computer's RSA key fingerprint is: 3F:A9:…:C2" } },
   },

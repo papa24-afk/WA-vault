@@ -3,12 +3,12 @@
   <h1>WA-Vault</h1>
   <p>
     <strong>Offline WhatsApp backup extractor &amp; viewer for Windows</strong><br />
-    Android (no root) &amp; iPhone &bull; Single portable <code>.exe</code> &bull; 100% local &amp; private
+    Android (no root) &amp; iPhone &bull; Portable <code>.exe</code> or installer &bull; 100% local &amp; private
   </p>
 
   <p>
     <a href="https://github.com/papa24-afk/WA-vault/releases/latest">
-      <img src="https://img.shields.io/badge/release-v1.1.0-22c55e?style=for-the-badge&logo=github" alt="Release v1.1.0" />
+      <img src="https://img.shields.io/badge/release-v1.2.0-22c55e?style=for-the-badge&logo=github" alt="Release v1.2.0" />
     </a>
     <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0ea5e9?style=for-the-badge&logo=windows" alt="Windows 10/11" />
     <img src="https://img.shields.io/badge/stack-Tauri%202%20%2B%20React%2019%20%2B%20Python-f59e0b?style=for-the-badge" alt="Tauri 2 + React 19 + Python" />
@@ -29,7 +29,8 @@
 ## ✨ Why WA-Vault?
 
 - **Single Portable Executable (`~31 MB`)** — The React UI, Python decryption/export engine, Google's ADB, and the WebView2 loader are all packed into `WA-Vault.exe`. Nothing to install, no admin rights required.
-- **100% Offline & Private** — Makes zero network requests. The engine only talks to your phone over USB (ADB) or local iTunes/Apple Devices backups on disk.
+- **100% Offline & Private** — Never uses the internet. The engine only talks to your phone over USB or, if you choose it, your own Wi-Fi (ADB, encrypted), or reads local iTunes/Apple Devices backups on disk.
+- **No Cable Needed** — On Android 11+, pair once with a 6-digit code and back up or restore over Wi-Fi.
 - **Fail-Fast Decryption** — Decryption runs **before** pulling gigabytes of media, so a wrong 64-digit key or backup password fails in seconds.
 - **Self-Contained HTML Archive** — Generates a clean, browsable local HTML chat viewer with all CSS and JS inlined, plus a `manifest.json` with SHA-256 hashes.
 
@@ -43,7 +44,7 @@
   <tr>
     <td width="50%">
       <img src="docs/screenshots/01-device-select.png" alt="Device Selection" />
-      <p align="center"><sub><b>Device Selection</b> — Choose Android (USB + 64-digit key) or iPhone (local backup)</sub></p>
+      <p align="center"><sub><b>Device Selection</b> — Choose Android (USB or Wi-Fi + 64-digit key) or iPhone (local backup)</sub></p>
     </td>
     <td width="50%">
       <img src="docs/screenshots/02-android-guide.png" alt="Guided Phone Preparation" />
@@ -72,9 +73,19 @@
 
 ## 🚀 Quick Start
 
-1. Download **`WA-Vault.exe`** from the [**Latest Release**](https://github.com/papa24-afk/WA-vault/releases/latest).
-2. Double-click `WA-Vault.exe` (Windows 10/11 already includes WebView2).
+1. From the [**Latest Release**](https://github.com/papa24-afk/WA-vault/releases/latest), download either:
+   - **`WA-Vault-Setup-<version>.exe`** — installer: Start menu entry and uninstaller, for your user only, no admin rights.
+   - **`WA-Vault.exe`** — portable: just double-click it, nothing to install.
+2. Open WA-Vault (Windows 10/11 already includes WebView2).
 3. Follow the on-screen guide for **Android** or **iPhone**.
+
+### Connecting over Wi-Fi (Android 11+)
+
+1. Put the phone and the PC on the same Wi-Fi.
+2. On the phone: **Developer options → Wireless debugging → On → Pair device with pairing code**. Keep that window open.
+3. In WA-Vault choose **Wi-Fi**. The address is usually filled in for you; type the 6-digit code and click **Pair & connect**.
+
+Next time, choose **Already paired**; no code needed. If the phone isn't found automatically (guest networks and some routers block discovery), type the address it shows. A USB cable is still faster for large media libraries.
 
 ---
 
@@ -118,8 +129,8 @@ wa-vault/
 │  └─ resources/platform-tools/ adb.exe + DLLs               (fetched by scripts/fetch-adb.ps1)
 ├─ launcher/                    Tiny wrapper that carries the app + WebView2Loader.dll → WA-Vault.exe
 ├─ sidecar/                     Python engine → PyInstaller --onefile
-│  ├─ sidecar.py                CLI: detect | ios-scan | backup | selftest
-│  └─ wavault/                  adb.py, crypt.py (crypt15), ios.py, exporter.py (HTML viewer), protocol.py
+│  ├─ sidecar.py                CLI: detect | wireless-scan | wireless-connect | ios-scan | backup | restore | selftest
+│  └─ wavault/                  adb.py, wireless.py (Wi-Fi pairing), crypt.py (crypt15), ios.py, exporter.py (HTML viewer), protocol.py
 ├─ scripts/                     release.ps1, build-sidecar.ps1, fetch-adb.ps1
 └─ .github/workflows/build.yml  Optional cloud build on GitHub Actions
 ```
@@ -133,7 +144,7 @@ wa-vault/
 1. **Node.js 20+**, **Python 3.10+**, and **rustup** (default `stable-x86_64-pc-windows-gnu` toolchain).
 2. **Portable MinGW (WinLibs):** unzip `winlibs-x86_64-posix-seh-gcc-*-mingw-w64msvcrt-*.zip` from [`brechtsanders/winlibs_mingw`](https://github.com/brechtsanders/winlibs_mingw/releases) so that `%LOCALAPPDATA%\wv-mingw\mingw64\bin\gcc.exe` exists. Use the **msvcrt** build; it matches Rust's GNU target.
 
-### Build `WA-Vault.exe`
+### Build `WA-Vault.exe` and the installer
 
 From the repository root in PowerShell:
 
@@ -148,6 +159,7 @@ npm run release
 2. Builds the Python engine with PyInstaller and runs its self-test (skipped if already built).
 3. Builds the React UI, then compiles the Tauri app with the engine and ADB embedded.
 4. Wraps the app together with `WebView2Loader.dll` in `launcher/`, producing **`release/WA-Vault.exe`**.
+5. Packs the same app into an NSIS installer, **`release/WA-Vault-Setup-<version>.exe`** (NSIS is downloaded once on the build machine).
 
 > Windows security scanning sometimes briefly blocks the linker during large parallel builds; the script retries automatically and Cargo preserves finished work between attempts.
 
@@ -163,7 +175,7 @@ npm run dev
 
 ## 🔌 Sidecar Protocol
 
-The Rust host passes secrets (64-digit key or iTunes password) over **stdin**, so they never appear in the process list. The engine emits one JSON object per stdout line:
+The Rust host passes secrets (64-digit key, iTunes password or Wi-Fi pairing code) over **stdin**, so they never appear in the process list. The engine emits one JSON object per stdout line:
 
 ```json
 {"type":"plan","stages":[{"id":"extract_db","label":"Extracting database"}],"skipped":[]}
@@ -183,5 +195,6 @@ python sidecar/sidecar.py selftest
 ## ⚠️ Limits
 
 - **Android:** Supports **crypt15** backups made with a **64-digit key**. Password-protected encrypted backups and `crypt12`/`crypt14` require the key file, which cannot be read without root.
+- **Wi-Fi:** Needs Android 11+ and a network that lets devices see each other. Tests: `python -I sidecar/tests/test_wireless.py`.
 - **iPhone:** Requires a local backup made with Apple Devices or iTunes on this PC.
 - **Contact Names:** On Android, names come from `wa.db` when included in the backup (WhatsApp 2.26+). Otherwise, provide a `.vcf` exported from your phone's Contacts app or Google Contacts (**Contact names → Add .vcf**, or `--contacts-vcf` / `--country-code` on the engine) to match names to phone numbers offline. Without either, chats display phone numbers. Tests: `python -I sidecar/tests/test_vcard.py`.
