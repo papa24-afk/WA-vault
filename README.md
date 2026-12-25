@@ -193,6 +193,16 @@ python sidecar/sidecar.py selftest
 
 ---
 
+## ✅ Tested On
+
+| Device | What was tested |
+|---|---|
+| Samsung Galaxy Note 10+ (Android 12) | Backup and restore over Wi-Fi |
+| Samsung Galaxy S10e (Android 12) | Backup and restore over Wi-Fi |
+| iPhone 12 | Backup and chat viewing |
+
+Other Android phones should work but haven't been tested yet. If you try one, please [open an issue](https://github.com/papa24-afk/WA-vault/issues) with the phone model and Android version.
+
 ## ⚠️ Limits
 
 - **Android:** Supports **crypt15** backups made with a **64-digit key**. Password-protected encrypted backups and `crypt12`/`crypt14` require the key file, which cannot be read without root.
