@@ -143,7 +143,7 @@ wa-vault/
 ### One-Time Machine Setup (No Visual Studio, No Admin Rights)
 
 1. **Node.js 20+**, **Python 3.10+**, and **rustup** (default `stable-x86_64-pc-windows-gnu` toolchain).
-2. **Portable MinGW (WinLibs):** unzip `winlibs-x86_64-posix-seh-gcc-*-mingw-w64msvcrt-*.zip` from [`brechtsanders/winlibs_mingw`](https://github.com/brechtsanders/winlibs_mingw/releases) so that `%LOCALAPPDATA%\wv-mingw\mingw64\bin\gcc.exe` exists. Use the **msvcrt** build; it matches Rust's GNU target.
+2. **Portable MinGW (WinLibs):** run `powershell -ExecutionPolicy Bypass -File scripts/fetch-mingw.ps1` once (about 275 MB, checksum-verified). Or by hand: unzip `winlibs-x86_64-posix-seh-gcc-*-mingw-w64msvcrt-*.zip` from [`brechtsanders/winlibs_mingw`](https://github.com/brechtsanders/winlibs_mingw/releases) so that `%LOCALAPPDATA%\wv-mingw\mingw64\bin\gcc.exe` exists. Use the **msvcrt** build; it matches Rust's GNU target.
 
 ### Build `WA-Vault.exe` and the installer
 
@@ -157,7 +157,7 @@ npm run release
 `npm run release` runs the full pipeline in order:
 
 1. Fetches ADB if missing (Google's official Platform-Tools — downloaded once on the build machine, never on users' PCs).
-2. Builds the Python engine with PyInstaller and runs its self-test (skipped if already built).
+2. Builds the Python engine with PyInstaller and runs its self-test (skipped if its source hasn't changed).
 3. Builds the React UI, then compiles the Tauri app with the engine and ADB embedded.
 4. Wraps the app together with `WebView2Loader.dll` in `launcher/`, producing **`release/WA-Vault.exe`**.
 5. Packs the same app into an NSIS installer, **`release/WA-Vault-Setup-<version>.exe`** (NSIS is downloaded once on the build machine).

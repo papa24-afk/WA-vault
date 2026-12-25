@@ -7,7 +7,7 @@ $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
     $mingw = Join-Path $env:LOCALAPPDATA "wv-mingw\mingw64\bin"
-    if (-not (Test-Path "$mingw\gcc.exe")) { throw "Portable MinGW not found in $mingw (see README: 'Build WA-Vault.exe')." }
+    if (-not (Test-Path "$mingw\gcc.exe")) { throw "Portable MinGW not found in $mingw. Run scripts\fetch-mingw.ps1 once." }
     $env:PATH = "$mingw;$env:PATH"
 
     if (-not (Test-Path "src-tauri\resources\platform-tools\adb.exe")) { & "$PSScriptRoot\fetch-adb.ps1" }

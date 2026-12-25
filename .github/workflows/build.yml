@@ -8,10 +8,6 @@ on:
 jobs:
   windows:
     runs-on: windows-latest
-    env:
-      # The repo pins the GNU toolchain for local no-Visual-Studio builds;
-      # GitHub's runners have MSVC, which is Tauri's first-class target.
-      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@v4
 
@@ -21,8 +17,10 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
 
+      # Same GNU toolchain and MinGW as a local build: launcher/ needs windres, and the
+      # portable exe wraps WebView2Loader.dll, which only a GNU build links separately.
       - uses: dtolnay/rust-toolchain@stable
-        with: { toolchain: stable-x86_64-pc-windows-msvc }
+        with: { toolchain: stable-x86_64-pc-windows-gnu }
 
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: src-tauri }
@@ -30,7 +28,11 @@ jobs:
       - name: Install JS dependencies
         run: npm ci
 
-      - name: Build everything into release\WA-Vault.exe
+      - name: Install MinGW
+        shell: pwsh
+        run: ./scripts/fetch-mingw.ps1
+
+      - name: Build the portable exe and the installer
         shell: pwsh
         run: ./scripts/release.ps1
 
