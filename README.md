@@ -31,6 +31,7 @@
 - **Single Portable Executable (`~31 MB`)** — The React UI, Python decryption/export engine, Google's ADB, and the WebView2 loader are all packed into `WA-Vault.exe`. Nothing to install, no admin rights required.
 - **100% Offline & Private** — Never uses the internet. The engine only talks to your phone over USB or, if you choose it, your own Wi-Fi (ADB, encrypted), or reads local iTunes/Apple Devices backups on disk.
 - **No Cable Needed** — On Android 11+, pair once with a 6-digit code and back up or restore over Wi-Fi.
+- **Setup That Checks Itself** — Connect the phone and WA-Vault skips the steps you've already done, spots a missing or wrong type of WhatsApp backup, and ticks it off once it's fixed.
 - **Fail-Fast Decryption** — Decryption runs **before** pulling gigabytes of media, so a wrong 64-digit key or backup password fails in seconds.
 - **Self-Contained HTML Archive** — Generates a clean, browsable local HTML chat viewer with all CSS and JS inlined, plus a `manifest.json` with SHA-256 hashes.
 

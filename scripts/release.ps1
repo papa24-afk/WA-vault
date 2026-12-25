@@ -11,7 +11,10 @@ try {
     $env:PATH = "$mingw;$env:PATH"
 
     if (-not (Test-Path "src-tauri\resources\platform-tools\adb.exe")) { & "$PSScriptRoot\fetch-adb.ps1" }
-    if (-not (Test-Path "src-tauri\binaries\wa-vault-engine.exe")) { & "$PSScriptRoot\build-sidecar.ps1" }
+    # Rebuild the engine when it's missing or older than its source, so a release never ships a stale one.
+    $engine = Get-Item "src-tauri\binaries\wa-vault-engine.exe" -ErrorAction Ignore
+    $newest = Get-ChildItem "sidecar\sidecar.py", "sidecar\requirements.txt", "sidecar\wavault\*.py" | Sort-Object LastWriteTime | Select-Object -Last 1
+    if (-not $engine -or $newest.LastWriteTime -gt $engine.LastWriteTime) { & "$PSScriptRoot\build-sidecar.ps1" }
 
     npm run build
     if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }

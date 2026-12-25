@@ -150,8 +150,49 @@ def test_detect():
     check("Wi-Fi serial kept as alias", devs[0]["aliases"] == ["adb-RF8X-abc._adb-tls-connect._tcp"], devs)
 
 
+def test_phone_reading():
+    print("reading a phone")
+    root = "/sdcard/Android/media/com.whatsapp.w4b/WhatsApp Business"
+    listing = (f"500 1700000300 {root}/accounts/1001/Databases/msgstore.db.crypt15\n"
+               f"900 1700000900 {root}/accounts/tmp/Databases/msgstore.db.crypt15\n"
+               f"700 1700000100 {root}/Databases/msgstore-2026-12-01.1.db.crypt14\n"
+               f"800 1700000999 {root}/Databases/msgstore-increment-1.db.crypt15\n"
+               "stat: something unexpected\n")
+    a = FakeAdb({"shell": listing})
+    a.key_type = lambda path: "key"
+    b = a.find_backup(root)
+    check("newest real backup, folder with a space", b and (b.size, b.mtime, b.crypt, b.key_type) == (500, 1700000300, 15, "key"), b)
+    check("account folder kept for media", b and b.root == f"{root}/accounts/1001", b)
+    check("one round trip", len(a.calls) == 1, a.calls)
+    check("no backup", FakeAdb({"shell": ""}).find_backup(root) is None)
+    check("app folder found", FakeAdb({"shell": root + "\n"}).whatsapp_root("business") == root)
+    check("app not there", FakeAdb({"shell": ""}).whatsapp_root("business") is None)
+    info = FakeAdb({"shell": "manufacturer=\nmodel=SM-A155F\nandroid=17\nsdk=37\n"}).device_info()
+    check("blank property doesn't shift the others", info == {"manufacturer": "", "model": "SM-A155F", "android": "17", "sdk": "37"}, info)
+
+    import sidecar
+
+    class Dev(FakeAdb):
+        def __init__(self, path, serial=None):
+            super().__init__({"devices": "List\nGOOD device model:A\nGONE device model:B\n"}, serial)
+
+        def getprop(self, name):
+            if self.serial == "GONE":
+                raise AdbError("device not found")
+            return self.serial
+
+    buf, old = io.StringIO(), (sidecar.Adb, sidecar.adbmod.find_adb, protocol._out)
+    sidecar.Adb, sidecar.adbmod.find_adb, protocol._out = Dev, (lambda e=None: "adb"), buf
+    try:
+        sidecar.cmd_detect(argparse.Namespace(adb=None))
+    finally:
+        sidecar.Adb, sidecar.adbmod.find_adb, protocol._out = old
+    devs = json.loads(buf.getvalue().splitlines()[-1])["devices"]
+    check("a phone that drops out doesn't hide the others", [(d["serial"], d["state"]) for d in devs] == [("GOOD", "device"), ("GONE", "offline")], devs)
+
+
 if __name__ == "__main__":
-    for t in (test_input, test_parsing, test_pair, test_connect, test_detect):
+    for t in (test_input, test_parsing, test_pair, test_connect, test_detect, test_phone_reading):
         t()
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     sys.exit(1 if FAIL else 0)

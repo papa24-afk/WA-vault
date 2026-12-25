@@ -26,6 +26,7 @@ import tempfile
 import time
 import traceback
 from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from wavault import adb as adbmod
@@ -56,31 +57,44 @@ def new_job(out: str, label: str) -> Path:
 
 
 # =================================================================== discovery
+def read_phone(path: str, serial: str) -> dict:
+    """Everything the app shows about one connected phone. Read-only."""
+    dev = Adb(path, serial)
+    info = {"hw": dev.getprop("ro.serialno"), **dev.device_info(), "variants": []}
+    for variant in adbmod.VARIANTS:
+        root = dev.whatsapp_root(variant)
+        if root:
+            b = dev.find_backup(root)
+            info["variants"].append({"id": variant, "root": root, "backup": b.to_dict() if b else None})
+    return info
+
+
 def cmd_detect(a) -> int:
     path = adbmod.find_adb(a.adb)
     adb = Adb(path)
     adb.start_server()
     out, seen = [], {}
-    for d in sorted(adb.devices(), key=lambda d: adbmod.is_wireless(d["serial"])):
+    found = sorted(adb.devices(), key=lambda d: adbmod.is_wireless(d["serial"]))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        reads = {d["serial"]: pool.submit(read_phone, path, d["serial"]) for d in found if d["state"] == "device"}
+    for d in found:
         entry = {"serial": d["serial"], "state": d["state"], "model": d.get("model", "").replace("_", " "),
                  "wireless": adbmod.is_wireless(d["serial"])}
         if d["state"] == "device":
-            dev = Adb(path, d["serial"])
+            try:
+                info = reads[d["serial"]].result()
+            except AdbError:  # dropped off while being read; the others still count
+                out.append({**entry, "state": "offline"})
+                continue
             # The same phone can be listed twice (cable + Wi-Fi). Show it once; USB comes first because it's faster.
-            hw = dev.getprop("ro.serialno")
+            hw = info.pop("hw")
             if hw and hw in seen:
                 seen[hw]["aliases"].append(d["serial"])
                 continue
             entry["aliases"] = []
             if hw:
                 seen[hw] = entry
-            entry.update(dev.device_info())
-            entry["variants"] = []
-            for variant in adbmod.VARIANTS:
-                root = dev.whatsapp_root(variant)
-                if root:
-                    b = dev.find_backup(root)
-                    entry["variants"].append({"id": variant, "root": root, "backup": b.to_dict() if b else None})
+            entry.update(info)
         out.append(entry)
     emit("devices", adb=path, devices=out)
     return 0
