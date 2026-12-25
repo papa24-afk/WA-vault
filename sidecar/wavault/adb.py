@@ -24,11 +24,19 @@ VARIANTS = {
     "business": ("com.whatsapp.w4b", "WhatsApp Business"),
 }
 
+# `adb devices` line. Serials can contain spaces: a phone found twice over Wi-Fi is "adb-XYZ (2)._adb-tls-connect._tcp".
+DEVICE_RE = re.compile(r"^(\S.*?)\s+(device|offline|unauthorized|authorizing|connecting|recovery|sideload|bootloader|host|no permissions)\b(.*)$")
+IP_SERIAL_RE = re.compile(r"^\d+\.\d+\.\d+\.\d+:\d+$")
+
 BACKUP_RE = re.compile(r"^msgstore(?:-(\d{4}-\d{2}-\d{2})\.\d+)?\.db\.crypt(\d+)$")
 
 
 class AdbError(RuntimeError):
     pass
+
+
+def is_wireless(serial: Optional[str]) -> bool:
+    return bool(serial) and (bool(IP_SERIAL_RE.match(serial)) or "._adb-tls-connect." in serial)
 
 
 def _app_dir() -> Path:
@@ -126,11 +134,11 @@ class Adb:
         out = self.run("devices", "-l", timeout=20)
         devices = []
         for line in out.splitlines()[1:]:
-            parts = line.split()
-            if len(parts) < 2:
+            m = DEVICE_RE.match(line)
+            if not m:
                 continue
-            extra = dict(p.split(":", 1) for p in parts[2:] if ":" in p)
-            devices.append({"serial": parts[0], "state": parts[1], **extra})
+            extra = dict(p.split(":", 1) for p in m.group(3).split() if ":" in p)
+            devices.append({**extra, "serial": m.group(1), "state": m.group(2)})
         return devices
 
     def state(self) -> str:
@@ -142,11 +150,17 @@ class Adb:
         return out if out in ("device", "unauthorized", "offline", "recovery") else "missing"
 
     def wait_for_device(self, timeout: float, on_tick: Optional[Callable[[float], None]] = None) -> bool:
-        """Poll until the phone is back (USB cables do drop). Returns False on timeout."""
+        """Poll until the phone is back (cables and Wi-Fi do drop). Returns False on timeout."""
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             if self.state() == "device":
                 return True
+            if self.serial and IP_SERIAL_RE.match(self.serial):
+                # adb only re-finds phones it discovered itself; ones added by address need a nudge.
+                try:
+                    self.run("connect", self.serial, timeout=10, check=False)
+                except AdbError:
+                    pass
             if on_tick:
                 on_tick(end - time.monotonic())
             time.sleep(2)
@@ -235,14 +249,15 @@ class Adb:
     # ---- WhatsApp specifics ----------------------------------------------
     def whatsapp_root(self, variant: str) -> Optional[str]:
         pkg, folder = VARIANTS[variant]
-        for root in (
+        roots = (
             f"/sdcard/Android/media/{pkg}/{folder}",
             f"/storage/emulated/0/Android/media/{pkg}/{folder}",
             f"/sdcard/{folder}",
-        ):
-            if any(self.exists(f"{root}/{sub}") for sub in ("Databases", "Media", "accounts")):
-                return root
-        return None
+        )
+        # One round trip: every `adb shell` costs a few hundred ms over Wi-Fi.
+        out = self.shell(f"for r in {' '.join(map(q, roots))}; do for s in Databases Media accounts; do "
+                         '[ -e "$r/$s" ] && echo "$r" && exit 0; done; done')
+        return next((r for r in roots if r == out), None)
 
     def data_roots(self, root: str) -> list[str]:
         """WhatsApp 2.26+ keeps each account in <root>/accounts/<id>/; older builds use <root>/ itself."""
@@ -251,15 +266,20 @@ class Adb:
 
     def find_backup(self, root: str) -> Optional[BackupInfo]:
         found: list[BackupInfo] = []
-        for data_root in self.data_roots(root):
-            db_dir = f"{data_root}/Databases"
-            for name in self.list_dir(db_dir):
-                m = BACKUP_RE.match(name)
-                if not m:
-                    continue
-                path = f"{db_dir}/{name}"
-                size, mtime = self.stat(path)
-                found.append(BackupInfo(path, name, int(m.group(2)), size, mtime, data_root))
+        # Same folders as data_roots(), listed and measured in one round trip.
+        out = self.shell(f"for d in {q(root)}/accounts/* {q(root)}; do "
+                         "stat -c '%s %Y %n' \"$d\"/Databases/msgstore*.crypt* 2>/dev/null; done")
+        for line in out.splitlines():
+            parts = line.strip().split(" ", 2)
+            if len(parts) != 3 or not (parts[0].isdigit() and parts[1].isdigit()):
+                continue
+            path = parts[2]
+            db_dir, _, name = path.rpartition("/")
+            data_root = db_dir.rpartition("/")[0]
+            m = BACKUP_RE.match(name)
+            if not m or (data_root != root and not data_root.rpartition("/")[2].isdigit()):
+                continue
+            found.append(BackupInfo(path, name, int(m.group(2)), int(parts[0]), int(parts[1]), data_root))
         if not found:
             return None
         # Newest file wins, across the old layout and every account folder.
@@ -277,12 +297,11 @@ class Adb:
         return None
 
     def device_info(self) -> dict:
-        return {
-            "manufacturer": self.getprop("ro.product.manufacturer"),
-            "model": self.getprop("ro.product.model"),
-            "android": self.getprop("ro.build.version.release"),
-            "sdk": self.getprop("ro.build.version.sdk"),
-        }
+        props = {"manufacturer": "ro.product.manufacturer", "model": "ro.product.model",
+                 "android": "ro.build.version.release", "sdk": "ro.build.version.sdk"}
+        out = self.shell("; ".join(f'echo "{k}=$(getprop {p})"' for k, p in props.items()))
+        got = dict(line.strip().split("=", 1) for line in out.splitlines() if "=" in line)
+        return {k: got.get(k, "") for k in props}
 
 
 def local_tree_size(path: Path) -> tuple[int, int]:

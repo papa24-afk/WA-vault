@@ -1,4 +1,4 @@
-# One command -> one file: release\WA-Vault.exe
+# One command -> release\WA-Vault.exe (portable) and release\WA-Vault-Setup-<version>.exe (installer)
 #   app (Tauri + embedded Python engine + ADB)  ->  wrapped with WebView2Loader.dll by launcher/
 # Needs only Node, Python, rustup (GNU toolchain) and the portable WinLibs MinGW in
 # %LOCALAPPDATA%\wv-mingw (no Visual Studio, no admin rights).
@@ -11,7 +11,10 @@ try {
     $env:PATH = "$mingw;$env:PATH"
 
     if (-not (Test-Path "src-tauri\resources\platform-tools\adb.exe")) { & "$PSScriptRoot\fetch-adb.ps1" }
-    if (-not (Test-Path "src-tauri\binaries\wa-vault-engine.exe")) { & "$PSScriptRoot\build-sidecar.ps1" }
+    # Rebuild the engine when it's missing or older than its source, so a release never ships a stale one.
+    $engine = Get-Item "src-tauri\binaries\wa-vault-engine.exe" -ErrorAction Ignore
+    $newest = Get-ChildItem "sidecar\sidecar.py", "sidecar\requirements.txt", "sidecar\wavault\*.py" | Sort-Object LastWriteTime | Select-Object -Last 1
+    if (-not $engine -or $newest.LastWriteTime -gt $engine.LastWriteTime) { & "$PSScriptRoot\build-sidecar.ps1" }
 
     npm run build
     if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
@@ -35,7 +38,20 @@ try {
 
     $out = New-Item -ItemType Directory -Force -Path (Join-Path $root "release")
     Copy-Item (Join-Path $env:CARGO_TARGET_DIR "release\WA-Vault.exe") $out -Force
+
+    # Installer (NSIS, per-user, no admin rights). Runs last: Tauri marks the app exe with its bundle type.
+    # The first run downloads NSIS from Tauri's GitHub releases and caches it in %LOCALAPPDATA%\tauri.
+    $env:CARGO_TARGET_DIR = $appTarget
+    $bundle = Join-Path $appTarget "release\bundle\nsis"
+    if (Test-Path $bundle) { Remove-Item "$bundle\*-setup.exe" -Force }
+    npx tauri bundle --bundles nsis
+    if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
+    $version = (Get-Content "package.json" -Raw | ConvertFrom-Json).version
+    $setup = Join-Path $out "WA-Vault-Setup-$version.exe"
+    Copy-Item (Get-ChildItem "$bundle\*-setup.exe" | Select-Object -First 1).FullName $setup -Force
+
     Write-Host ""
     Write-Host "Done: $out\WA-Vault.exe" -ForegroundColor Green
+    Write-Host "Done: $setup" -ForegroundColor Green
 }
 finally { Pop-Location }

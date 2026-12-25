@@ -28,7 +28,7 @@ export default function Settings({ settings, update }: { settings: S; update: <K
         </Group>
 
         <Group title="About">
-          <Row icon={Info} tint="linear-gradient(180deg,#8e8e96,#5c5c64)" title="WA-Vault 1.1.0" detail="Runs entirely on this PC. No internet connection is ever used." />
+          <Row icon={Info} tint="linear-gradient(180deg,#8e8e96,#5c5c64)" title="WA-Vault 1.2.0" detail="Runs entirely on this PC. No internet connection is ever used." />
         </Group>
       </div>
     </div>

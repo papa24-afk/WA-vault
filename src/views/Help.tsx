@@ -9,7 +9,9 @@ const FAQ: { section: string; items: { q: string; a: ReactNode }[] }[] = [
     section: "Android",
     items: [
       { q: "Where do I get the 64-digit key?", a: <>In WhatsApp open <b>Settings → Chats → Chat backup → End-to-end encrypted backup</b>, turn it on and pick <b>Use 64-digit encryption key instead</b>. WhatsApp shows the key once. Save it somewhere safe, then tap <b>Back up</b>. If you chose a password instead, turn encryption off and on again with a key. Without root, a password-protected backup can't be opened offline.</> },
-      { q: "How do I turn on USB debugging?", a: <>Open <b>Settings → About phone</b> and tap <b>Build number</b> seven times. Then go to <b>Settings → System → Developer options</b> and enable <b>USB debugging</b>. When you plug in, accept the <i>Allow USB debugging?</i> prompt on the phone.</> },
+      { q: "How do I turn on USB debugging?", a: <>Open <b>Settings → About phone</b> and tap <b>Build number</b> seven times. Then go to <b>Settings → System → Developer options</b> and enable <b>USB debugging</b>. The setup guide shows where these are on Samsung, Xiaomi and Oppo phones; or type <b>Build number</b> in the search bar of the phone's Settings. When you plug in, accept the <i>Allow USB debugging?</i> prompt on the phone.</> },
+      { q: "Can I connect without a cable?", a: <>Yes, on Android 11 or newer. Put the phone and this PC on the same Wi-Fi, open <b>Developer options → Wireless debugging</b>, turn it on and tap <b>Pair device with pairing code</b>. In WA-Vault choose <b>Wi-Fi</b> and enter the 6-digit code. You only pair once; next time use <b>Already paired</b>. A cable is still faster for copying lots of media.</> },
+      { q: "Wi-Fi pairing doesn't find my phone", a: <>Type the address shown on the phone instead. The <b>pairing window</b> and the <b>Wireless debugging screen</b> show different ports, and both change over time. If it still fails: guest and public Wi-Fi often block devices from seeing each other, a VPN can get in the way, and Windows may ask you to allow <Mono>adb.exe</Mono> on private networks.</> },
       { q: "It says “Check your phone” forever", a: <>Unlock the phone and look for the authorisation prompt. If it never appears, revoke USB debugging authorisations in Developer options, unplug, and plug back in. Some cables are charge-only, so try another one.</> },
       { q: "“No backup found”", a: <>WA-Vault looks in <Mono>Android/media/com.whatsapp/WhatsApp/Databases</Mono>. Run a backup in WhatsApp first. Only <Mono>crypt15</Mono> (64-digit key) backups can be decrypted without root.</> },
     ],
@@ -24,7 +26,7 @@ const FAQ: { section: string; items: { q: string; a: ReactNode }[] }[] = [
   {
     section: "Privacy & output",
     items: [
-      { q: "Does anything leave my computer?", a: <>No. WA-Vault makes no network requests. Keys and passwords are passed to the engine over a private pipe, never written to disk, and never shown in the process list.</> },
+      { q: "Does anything leave my computer?", a: <>No. WA-Vault never uses the internet. If you connect over Wi-Fi, it talks directly to your phone on your own network, encrypted. Keys and passwords are passed to the engine over a private pipe, never written to disk, and never shown in the process list.</> },
       { q: "What's in the output folder?", a: <><Mono>index.html</Mono> (open this), <Mono>chats/</Mono>, the media, optionally the decrypted database, and <Mono>manifest.json</Mono> with device info and SHA-256 hashes for chain of custody.</> },
       { q: "Why does decrypting happen before pulling media?", a: <>So that a mistyped key fails in seconds, instead of after copying gigabytes of photos.</> },
     ],

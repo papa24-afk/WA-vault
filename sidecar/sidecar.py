@@ -1,6 +1,8 @@
 """WA-Vault engine - the bundled sidecar (compiled to wa-vault-engine.exe).
 
     sidecar detect                         list Android phones + WhatsApp backups on them
+    sidecar wireless-scan                  phones on this Wi-Fi with Wireless debugging on
+    sidecar wireless-connect ...           pair (code on stdin) and/or connect to a phone over Wi-Fi
     sidecar ios-scan [--path DIR]          list iPhone backups on this PC
     sidecar backup --platform android ...  extract DB -> decrypt -> pull media -> build archive
     sidecar backup --platform ios ...      unlock backup -> extract DB -> extract media -> build archive
@@ -24,14 +26,15 @@ import tempfile
 import time
 import traceback
 from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from wavault import adb as adbmod
-from wavault import crypt, exporter, ios, protocol, vcard
+from wavault import crypt, exporter, ios, protocol, vcard, wireless
 from wavault.adb import Adb, AdbError, local_tree_size
 from wavault.protocol import ANDROID_STAGES, IOS_STAGES, RESTORE_IOS_STAGES, RESTORE_STAGES, Pipeline, emit, log, warn
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 STALE_HOURS = 24
 
 
@@ -54,24 +57,72 @@ def new_job(out: str, label: str) -> Path:
 
 
 # =================================================================== discovery
+def read_phone(path: str, serial: str) -> dict:
+    """Everything the app shows about one connected phone. Read-only."""
+    dev = Adb(path, serial)
+    info = {"hw": dev.getprop("ro.serialno"), **dev.device_info(), "variants": []}
+    for variant in adbmod.VARIANTS:
+        root = dev.whatsapp_root(variant)
+        if root:
+            b = dev.find_backup(root)
+            info["variants"].append({"id": variant, "root": root, "backup": b.to_dict() if b else None})
+    return info
+
+
 def cmd_detect(a) -> int:
     path = adbmod.find_adb(a.adb)
     adb = Adb(path)
     adb.start_server()
-    out = []
-    for d in adb.devices():
-        entry = {"serial": d["serial"], "state": d["state"], "model": d.get("model", "").replace("_", " ")}
+    out, seen = [], {}
+    found = sorted(adb.devices(), key=lambda d: adbmod.is_wireless(d["serial"]))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        reads = {d["serial"]: pool.submit(read_phone, path, d["serial"]) for d in found if d["state"] == "device"}
+    for d in found:
+        entry = {"serial": d["serial"], "state": d["state"], "model": d.get("model", "").replace("_", " "),
+                 "wireless": adbmod.is_wireless(d["serial"])}
         if d["state"] == "device":
-            dev = Adb(path, d["serial"])
-            entry.update(dev.device_info())
-            entry["variants"] = []
-            for variant in adbmod.VARIANTS:
-                root = dev.whatsapp_root(variant)
-                if root:
-                    b = dev.find_backup(root)
-                    entry["variants"].append({"id": variant, "root": root, "backup": b.to_dict() if b else None})
+            try:
+                info = reads[d["serial"]].result()
+            except AdbError:  # dropped off while being read; the others still count
+                out.append({**entry, "state": "offline"})
+                continue
+            # The same phone can be listed twice (cable + Wi-Fi). Show it once; USB comes first because it's faster.
+            hw = info.pop("hw")
+            if hw and hw in seen:
+                seen[hw]["aliases"].append(d["serial"])
+                continue
+            entry["aliases"] = []
+            if hw:
+                seen[hw] = entry
+            entry.update(info)
         out.append(entry)
     emit("devices", adb=path, devices=out)
+    return 0
+
+
+def cmd_wireless_scan(a) -> int:
+    adb = Adb(adbmod.find_adb(a.adb))
+    adb.start_server()
+    emit("wireless-services", **wireless.discover(adb))
+    return 0
+
+
+def cmd_wireless_connect(a) -> int:
+    """--pair ADDR (code on stdin) pairs, then connects. --address ADDR connects to an already paired phone.
+    serial=None means: paired, but the phone couldn't be found, so ask for the connect address."""
+    if not a.pair and not a.address:
+        raise AdbError("Enter the address shown on the phone.")
+    pair_to = wireless.parse_address(a.pair) if a.pair else None
+    address = wireless.parse_address(a.address) if a.address else None
+    code = wireless.parse_code(sys.stdin.readline()) if pair_to else None
+    adb = Adb(adbmod.find_adb(a.adb))
+    adb.start_server()
+    guid = wireless.pair(adb, pair_to, code) if pair_to else None
+    if address:
+        serial = wireless.connect(adb, address)
+    else:
+        serial = wireless.connect_after_pairing(adb, guid, pair_to.split(":")[0])
+    emit("wireless", paired=bool(pair_to), serial=serial)
     return 0
 
 
@@ -96,13 +147,22 @@ def android_pull_db(adb: Adb, backup, dest: Path, pipe: Pipeline) -> Path:
     return local
 
 
-RECONNECT_WAIT = 120  # seconds to wait for a phone that dropped off USB
+RECONNECT_WAIT = 120  # seconds to wait for a phone that dropped off
+
+
+def dropped_msg(adb: Adb) -> str:
+    wait = f"waiting up to {RECONNECT_WAIT // 60} minutes…"
+    if adbmod.is_wireless(adb.serial):
+        return f"The phone dropped off Wi-Fi. Unlock it and check that Wireless debugging is still on; {wait}"
+    return f"The phone disconnected from USB. Plug it back in and unlock it; {wait}"
+
+
 DROPPED = ("not found", "no devices", "device offline", "unauthorized", "closed", "protocol fault")
 
 
 def android_pull_media(adb: Adb, roots: list[str], wa_dir: Path, pipe: Pipeline, skip_statuses: bool) -> dict:
     """Copy Media/ from every WhatsApp data root (pre-2.26 folder first, account folder last so it wins),
-    merging into one local Media/ folder. Survives USB drops by waiting for the phone and retrying."""
+    merging into one local Media/ folder. Survives USB and Wi-Fi drops by waiting for the phone and retrying."""
     pipe.start("pull_media", "Measuring media folders…")
     local = wa_dir / "Media"
     local.mkdir(parents=True, exist_ok=True)
@@ -140,8 +200,7 @@ def android_pull_media(adb: Adb, roots: list[str], wa_dir: Path, pipe: Pipeline,
             if rc == 0:
                 break
             if adb.state() != "device" or any(k in out.lower() for k in DROPPED):
-                warn("The phone disconnected from USB. Plug it back in and unlock it; "
-                     f"waiting up to {RECONNECT_WAIT // 60} minutes…")
+                warn(dropped_msg(adb))
                 back = adb.wait_for_device(
                     RECONNECT_WAIT,
                     lambda left: pipe.update("pull_media", pipe.pct.get("pull_media", 0),
@@ -150,7 +209,9 @@ def android_pull_media(adb: Adb, roots: list[str], wa_dir: Path, pipe: Pipeline,
                     log(f"Phone reconnected; retrying '{sub}' (attempt {attempt + 1}).")
                     continue
                 warn("The phone didn't come back, so the remaining media was skipped. The archive "
-                     "is still built from what was copied. A different USB cable or port usually fixes this.")
+                     "is still built from what was copied. "
+                     + ("Staying close to the router, or using a USB cable, usually fixes this."
+                        if adbmod.is_wireless(adb.serial) else "A different USB cable or port usually fixes this."))
                 gave_up = True
                 failures.append(sub)
                 break
@@ -358,7 +419,7 @@ def _push_with_reconnect(adb: Adb, local: Path, remote_parent: str) -> tuple[boo
         if rc == 0:
             return True, ""
         if adb.state() != "device" or any(k in out.lower() for k in DROPPED):
-            warn(f"The phone disconnected from USB. Plug it back in and unlock it; waiting up to {RECONNECT_WAIT // 60} minutes…")
+            warn(dropped_msg(adb))
             if adb.wait_for_device(RECONNECT_WAIT):
                 log(f"Phone reconnected; retrying '{local.name}' (attempt {attempt + 1}).")
                 continue
@@ -426,7 +487,7 @@ def cmd_restore(a) -> int:
     if state == "unauthorized":
         raise AdbError("The phone hasn't allowed this computer yet. Unlock it and tap Allow on the USB debugging prompt.")
     if state != "device":
-        raise AdbError("No phone connected. Plug it in, unlock it and make sure USB debugging is on.")
+        raise AdbError("No phone connected. Plug it in (or connect over Wi-Fi), unlock it and make sure debugging is on.")
     if not adb.installed(pkg):
         raise AdbError(f"{folder} isn't installed on this phone. Install it from the Play Store, but don't open it yet.")
 
@@ -641,6 +702,13 @@ def main() -> int:
     d = sub.add_parser("detect")
     d.add_argument("--adb")
 
+    ws = sub.add_parser("wireless-scan")
+    ws.add_argument("--adb")
+    wc = sub.add_parser("wireless-connect")
+    wc.add_argument("--adb")
+    wc.add_argument("--pair", metavar="IP:PORT", help="address in the phone's pairing window; the 6-digit code is read from stdin")
+    wc.add_argument("--address", metavar="IP:PORT", help="address on the Wireless debugging screen")
+
     s = sub.add_parser("ios-scan")
     s.add_argument("--path", help="also look in / at this folder")
 
@@ -679,7 +747,8 @@ def main() -> int:
 
     a = p.parse_args()
     try:
-        return {"detect": cmd_detect, "ios-scan": cmd_ios_scan, "backup": cmd_backup, "restore": cmd_restore, "selftest": cmd_selftest}[a.cmd](a)
+        return {"detect": cmd_detect, "wireless-scan": cmd_wireless_scan, "wireless-connect": cmd_wireless_connect,
+                "ios-scan": cmd_ios_scan, "backup": cmd_backup, "restore": cmd_restore, "selftest": cmd_selftest}[a.cmd](a)
     except (AdbError, crypt.CryptError, ios.IosError, vcard.VcardError) as e:
         emit("error", message=str(e), kind=type(e).__name__)
     except Exception as e:  # noqa: BLE001
