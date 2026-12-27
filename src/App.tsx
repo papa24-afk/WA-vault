@@ -4,7 +4,7 @@ import TitleBar from "./components/TitleBar";
 import Sidebar, { type View } from "./components/Sidebar";
 import BackupFlow from "./views/backup/BackupFlow";
 import Archives from "./views/Archives";
-import MoveChats, { type MoveDir } from "./views/MoveChats";
+import MoveChats, { type MoveDir, type MovePicks } from "./views/MoveChats";
 import Settings from "./views/Settings";
 import Help from "./views/Help";
 import { useEngineRun, type Platform } from "./lib/engine";
@@ -21,12 +21,20 @@ export default function App() {
   const [moveDir, setMoveDir] = useState<MoveDir | null>(null);
   const [preset, setPreset] = useState<Platform | null>(null);
   const [backToMove, setBackToMove] = useState(false);
+  // The backups chosen in Move chats; kept here so they survive going to New Backup and back.
+  const [picks, setPicks] = useState<MovePicks>({ android: "", ios: "" });
 
   const nav = (v: View) => {
     if (v !== view) { setPreset(null); setBackToMove(false); }
     setView(v);
   };
   const backupFor = (p: Platform) => { setPreset(p); setBackToMove(true); setView("backup"); };
+  // Back from New Backup to Move chats. After a finished backup, that new archive becomes the chosen one.
+  const backFromBackup = (finished: boolean) => {
+    const folder = run.state.result?.jobDir?.split(/[\\/]/).filter(Boolean).pop();
+    if (finished && folder) setPicks((p) => ({ ...p, [run.state.platform]: folder }));
+    setPreset(null); setBackToMove(false); setView("move");
+  };
 
   return (
     <div className="flex h-full flex-col">
@@ -40,9 +48,12 @@ export default function App() {
               {view === "backup" && (
                 <BackupFlow run={run} settings={settings} preset={preset} onFinished={() => setArchiveCount((c) => c + 1)}
                   onMove={() => nav("move")}
-                  onContinue={backToMove ? () => { setPreset(null); setBackToMove(false); setView("move"); } : undefined} />
+                  onContinue={backToMove ? backFromBackup : undefined} />
               )}
-              {view === "move" && <MoveChats outDir={settings.outDir} dir={moveDir} onDir={setMoveDir} onBackup={backupFor} />}
+              {view === "move" && (
+                <MoveChats outDir={settings.outDir} dir={moveDir} onDir={setMoveDir} onBackup={backupFor}
+                  picks={picks} onPick={(p, folder) => setPicks((cur) => ({ ...cur, [p]: folder }))} />
+              )}
               {view === "archives" && <Archives outDir={settings.outDir} onNew={() => nav("backup")} onCount={setArchiveCount} />}
               {view === "settings" && <Settings settings={settings} update={update} />}
               {view === "help" && <Help />}

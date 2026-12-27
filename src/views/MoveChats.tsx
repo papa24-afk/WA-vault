@@ -1,13 +1,13 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Apple, ArrowRight, Check, ChevronLeft, Clock, RefreshCw, ShieldCheck, Smartphone } from "lucide-react";
+import { Apple, ArrowRight, Check, ChevronLeft, Clock, Plus, RefreshCw, ShieldCheck, Smartphone } from "lucide-react";
 import ToAndroid from "./ToAndroid";
 import Transfer from "./Transfer";
 import Restore from "./Restore";
 import { DEMO } from "./Archives";
-import { Button, Callout, PageHeader, Spinner, stagger } from "../components/ui";
+import { Badge, Button, Callout, PageHeader, Spinner, stagger } from "../components/ui";
 import { api, isTauri, type Archive, type Platform } from "../lib/engine";
-import { cx, fmtDate, n } from "../lib/format";
+import { cx, fmtBytes, fmtDate, n } from "../lib/format";
 
 export type MoveDir = "toAndroid" | "toIphone";
 
@@ -24,8 +24,10 @@ const DIRS: { id: MoveDir; title: string; blurb: string; steps: string[]; from: 
   },
 ];
 
-const label = (a: Archive) => `${a.device?.name || a.folder} · ${fmtDate(a.createdAt)} · ${n(a.stats?.chats)} chats`;
 const ageDays = (a?: Archive | null) => (a?.createdAt ? (Date.now() - new Date(a.createdAt).getTime()) / 864e5 : 0);
+
+/** Which saved backup is chosen for each phone (archive folder names; "" = not chosen yet). */
+export type MovePicks = { android: string; ios: string };
 
 /** One numbered step of the checklist. */
 function MoveStep({ n: num, title, done, active, action, children }:
@@ -47,23 +49,62 @@ function MoveStep({ n: num, title, done, active, action, children }:
   );
 }
 
-/** Choose among archives of one kind; with one, just name it. */
-function Pick({ items, value, onChange }: { items: Archive[]; value: string; onChange: (d: string) => void }) {
-  if (items.length === 1) return <div className="text-fg-2">{label(items[0])}</div>;
+/** Asks which backup to use: one of the saved ones (newest first), or a new one made now. Nothing is picked for you. */
+function BackupChoice({ items, value, onChange, onNew, newTitle, newDetail, ios }: {
+  items: Archive[]; value: string; onChange: (folder: string) => void; onNew: () => void;
+  newTitle: string; newDetail: string; ios?: boolean;
+}) {
+  const [all, setAll] = useState(false);
+  const chosenIndex = items.findIndex((a) => a.folder === value);
+  const shown = all || chosenIndex >= 4 ? items : items.slice(0, 4);
+  const Icon = ios ? Apple : Smartphone;
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value)} aria-label="Choose a backup"
-      className="h-9 w-full max-w-[460px] rounded-lg bg-raised px-2.5 text-[12.5px] text-fg shadow-[inset_0_0_0_1px_var(--color-line-strong)] cursor-pointer">
-      {items.map((a) => <option key={a.dir} value={a.dir}>{label(a)}</option>)}
-    </select>
+    <div className="max-w-[560px] space-y-1.5" role="radiogroup" aria-label="Which backup to use">
+      {shown.map((a, i) => {
+        const on = a.folder === value;
+        return (
+          <button key={a.folder} role="radio" aria-checked={on} onClick={() => onChange(a.folder)}
+            className={cx("flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors cursor-pointer",
+              on ? "bg-accent/[0.08] shadow-[inset_0_0_0_1px_rgb(52_215_127/0.4)]" : "shadow-[inset_0_0_0_1px_var(--color-line)] hover:bg-white/[0.03]")}>
+            <span className={cx("grid size-[18px] shrink-0 place-items-center rounded-full",
+              on ? "bg-accent" : "shadow-[inset_0_0_0_1.5px_var(--color-line-strong)]")}>
+              {on && <span className="size-[7px] rounded-full bg-[#04130a]" />}
+            </span>
+            <Icon className={cx("size-4 shrink-0", ios ? "text-fg-2" : "text-android")} />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[13px] font-medium text-fg">{a.device?.name || a.folder}</div>
+              <div className="text-[12px] text-fg-3">
+                {fmtDate(a.createdAt)} · {n(a.stats?.chats)} chats{!!a.media?.bytes && <> · {fmtBytes(a.media.bytes)} media</>}
+              </div>
+            </div>
+            {i === 0 && <Badge>Newest</Badge>}
+          </button>
+        );
+      })}
+      {!all && items.length > shown.length && (
+        <button onClick={() => setAll(true)} className="px-1 py-1 text-[12px] font-medium text-fg-3 hover:text-fg-2 cursor-pointer">
+          Show {items.length - shown.length} older
+        </button>
+      )}
+      <button onClick={onNew}
+        className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left shadow-[inset_0_0_0_1px_var(--color-line)] transition-colors hover:bg-white/[0.03] cursor-pointer [border-style:dashed]">
+        <span className="grid size-[18px] shrink-0 place-items-center rounded-full bg-white/[0.08] text-fg-2"><Plus className="size-3" strokeWidth={3} /></span>
+        <div className="min-w-0 flex-1">
+          <div className="text-[13px] font-medium text-fg">{newTitle}</div>
+          <div className="text-[12px] text-fg-3">{newDetail}</div>
+        </div>
+        <ArrowRight className="size-4 text-fg-3" />
+      </button>
+    </div>
   );
 }
 
 /** The guided way to move chats between phones: back up both phones, move the chats, restore. */
-export default function MoveChats({ outDir, dir, onDir, onBackup }:
-  { outDir: string; dir: MoveDir | null; onDir: (d: MoveDir | null) => void; onBackup: (p: Platform) => void }) {
+export default function MoveChats({ outDir, dir, onDir, onBackup, picks, onPick }: {
+  outDir: string; dir: MoveDir | null; onDir: (d: MoveDir | null) => void; onBackup: (p: Platform) => void;
+  picks: MovePicks; onPick: (p: Platform, folder: string) => void;
+}) {
   const [all, setAll] = useState<Archive[] | null>(null);
-  const [androidDir, setAndroidDir] = useState("");
-  const [iosDir, setIosDir] = useState("");
   const [screen, setScreen] = useState<{ kind: "move" } | { kind: "restore"; archive: Archive } | null>(null);
 
   const load = async () => {
@@ -77,8 +118,9 @@ export default function MoveChats({ outDir, dir, onDir, onBackup }:
   // Newest first (the list comes sorted). Android archives need their WhatsApp backup in them.
   const androids = (all ?? []).filter((a) => a.platform !== "ios" && (toAndroid ? a.restorable : a.movable));
   const iphones = (all ?? []).filter((a) => a.platform === "ios" && a.iphoneChats);
-  const android = androids.find((a) => a.dir === androidDir) ?? androids[0] ?? null;
-  const iphone = iphones.find((a) => a.dir === iosDir) ?? iphones[0] ?? null;
+  // Only what you picked (or the backup you just made): nothing is chosen for you.
+  const android = androids.find((a) => a.folder === picks.android) ?? null;
+  const iphone = iphones.find((a) => a.folder === picks.ios) ?? null;
   const ready = toAndroid ? !!android && !!iphone : !!android;
   const back = () => { setScreen(null); load(); };
 
@@ -139,42 +181,34 @@ export default function MoveChats({ outDir, dir, onDir, onBackup }:
           ) : (
             <div className="surface divide-y divide-line overflow-hidden rounded-2xl">
               {/* 1. Android */}
-              <MoveStep n={1} title="Back up the Android phone" done={!!android} active={!android}
-                action={android
-                  ? <Button size="sm" variant="ghost" onClick={() => onBackup("android")}>Back up again</Button>
-                  : <Button size="sm" variant="primary" icon={Smartphone} onClick={() => onBackup("android")}>Back up Android phone</Button>}>
-                {android ? (
-                  <>
-                    <Pick items={androids} value={android.dir} onChange={setAndroidDir} />
-                    {ageDays(android) > 1 && (
-                      <div className="flex items-center gap-1.5 text-warn"><Clock className="size-3.5" />From {fmtDate(android.createdAt)}. Back up again if the phone has newer chats.</div>
-                    )}
-                  </>
-                ) : toAndroid ? (
-                  <p>WhatsApp on it needs the 64-digit key backup turned on. It doesn't need any chats.</p>
-                ) : (
-                  <p>Needs the 64-digit key of its WhatsApp backup.</p>
+              <MoveStep n={1} title="Back up the Android phone" done={!!android} active={!android}>
+                <p>{androids.length
+                  ? "Use a saved backup, or make a new one."
+                  : toAndroid
+                    ? "No saved backup yet. WhatsApp on the phone needs the 64-digit key backup turned on. It doesn't need any chats."
+                    : "No saved backup yet. You'll need the 64-digit key of its WhatsApp backup."}</p>
+                <BackupChoice items={androids} value={android?.folder ?? ""} onChange={(f) => onPick("android", f)}
+                  onNew={() => onBackup("android")} newTitle="Make a new backup" newDetail="Back up the Android phone now" />
+                {android && ageDays(android) > 1 && (
+                  <div className="flex items-center gap-1.5 text-warn"><Clock className="size-3.5" />This one is from {fmtDate(android.createdAt)}. Make a new one if the phone has newer chats.</div>
                 )}
               </MoveStep>
 
               {/* 2. iPhone */}
               {toAndroid ? (
-                <MoveStep n={2} title="Back up the iPhone" done={!!iphone} active={!!android && !iphone}
-                  action={iphone
-                    ? <Button size="sm" variant="ghost" onClick={() => onBackup("ios")}>Back up again</Button>
-                    : <Button size="sm" variant={android ? "primary" : "secondary"} icon={Apple} onClick={() => onBackup("ios")}>Back up iPhone</Button>}>
-                  {iphone ? (
-                    <>
-                      <Pick items={iphones} value={iphone.dir} onChange={setIosDir} />
-                      {ageDays(iphone) > 1 && (
-                        <div className="flex items-center gap-1.5 text-warn"><Clock className="size-3.5" />From {fmtDate(iphone.createdAt)}. Back up again for newer chats.</div>
-                      )}
-                    </>
-                  ) : <p>Over the cable. Have its backup password ready if it uses one.</p>}
+                <MoveStep n={2} title="Back up the iPhone" done={!!iphone} active={!!android && !iphone}>
+                  <p>{iphones.length
+                    ? "Use a saved backup, or make a new one."
+                    : "No saved backup yet. Back it up over the cable, with its backup password ready if it uses one."}</p>
+                  <BackupChoice items={iphones} value={iphone?.folder ?? ""} onChange={(f) => onPick("ios", f)} ios
+                    onNew={() => onBackup("ios")} newTitle="Make a new backup" newDetail="Back up the iPhone now" />
+                  {iphone && ageDays(iphone) > 1 && (
+                    <div className="flex items-center gap-1.5 text-warn"><Clock className="size-3.5" />This one is from {fmtDate(iphone.createdAt)}. Make a new one for newer chats.</div>
+                  )}
                 </MoveStep>
               ) : (
                 <MoveStep n={2} title="Back up the iPhone" active={!!android}>
-                  <p>Done for you when the move starts. That backup is kept on this PC.</p>
+                  <p>WA-Vault makes a fresh backup when the move starts, so nothing new on the iPhone gets lost. It's kept on this PC.</p>
                 </MoveStep>
               )}
 

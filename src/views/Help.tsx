@@ -8,7 +8,7 @@ const FAQ: { section: string; items: { q: string; a: ReactNode }[] }[] = [
   {
     section: "Moving to a new phone",
     items: [
-      { q: "How do I move my chats to a new phone?", a: <>Open <b>Move chats</b> in the sidebar and pick <b>iPhone → Android</b> or <b>Android → iPhone</b>. It's a short checklist: back up both phones, move the chats, then restore. Each <b>Back up</b> button opens New Backup for that phone and brings you back when it's done.</> },
+      { q: "How do I move my chats to a new phone?", a: <>Open <b>Move chats</b> in the sidebar and pick <b>iPhone → Android</b> or <b>Android → iPhone</b>. It's a short checklist: back up both phones, move the chats, then restore. For each phone, pick a saved backup or <b>Make a new backup</b>; a new one is selected for you when you come back.</> },
       { q: "Do both phones need a backup first?", a: <>Yes. <b>iPhone → Android:</b> back up the Android phone (WhatsApp set up with the <b>64-digit key</b> backup; it can be empty) and the iPhone. The iPhone chats go into the Android backup. <b>Android → iPhone:</b> back up the Android phone; the iPhone is backed up for you when the move starts. Nothing on either phone changes until the last step.</> },
     ],
   },

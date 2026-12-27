@@ -133,7 +133,7 @@ The **Move chats** page in the sidebar walks through either direction as a check
 - **iPhone → Android:** 1. back up the Android phone (WhatsApp with the 64-digit key backup; no chats needed), 2. back up the iPhone, 3. move the chats (opens Move to Android with both archives chosen), 4. restore on the Android phone.
 - **Android → iPhone:** 1. back up the Android phone, 2. the iPhone is backed up automatically when the move starts, 3. move the chats and restore the iPhone (opens Move to iPhone).
 
-Each **Back up** button opens New Backup with that phone already chosen, and a **Continue** button on the done screen leads back to the checklist. It picks the newest suitable archive of each kind (with a picker when there are several) and warns when one is more than a day old. The Archives buttons below still work as shortcuts.
+Each backup step asks which backup to use: one of the saved archives (newest first) or **Make a new backup**, which opens New Backup with that phone already chosen. Nothing is picked for you. When the new backup is done, **Continue** leads back to the checklist with it selected. A saved backup more than a day old gets a warning. For Android → iPhone the iPhone is always backed up fresh, because the move restores the whole iPhone and an older backup would lose anything newer on it. The Archives buttons below still work as shortcuts.
 
 ### Move to iPhone
 
