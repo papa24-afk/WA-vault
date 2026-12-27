@@ -30,7 +30,15 @@ try {
         --distpath dist --workpath build --specpath build `
         --collect-all Whatsapp_Chat_Exporter `
         --collect-submodules iphone_backup_decrypt `
-        --hidden-import Crypto.Cipher.AES
+        --collect-submodules pyiosbackup `
+        --hidden-import Crypto.Cipher.AES `
+        --hidden-import pymobiledevice3.services.mobilebackup2 `
+        --hidden-import pymobiledevice3.services.installation_proxy `
+        --hidden-import pymobiledevice3.usbmux `
+        --copy-metadata pymobiledevice3 `
+        --copy-metadata pyimg4
+    # pyimg4 (imported by pymobiledevice3's backup service) reads its own version from package
+    # metadata at import time, with no fallback; without --copy-metadata the frozen engine fails.
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 
     $dest = Join-Path $root "src-tauri\binaries\wa-vault-engine.exe"
@@ -39,8 +47,10 @@ try {
 
     Write-Host "Running engine self-test..." -ForegroundColor Cyan
     $out = & $dest selftest --out (Join-Path $env:TEMP "wavault-selftest-out")
-    $done = $out | Select-String '"type": "done"'
-    if (-not $done) { $out | Select-Object -Last 15; throw "Self-test failed" }
+    # Android import, iPhone import, Android-to-iPhone and iPhone-to-Android must all finish.
+    $done = @($out | Select-String '"type": "done"')
+    $errors = @($out | Select-String '"type": "error"')
+    if ($done.Count -lt 4 -or $errors.Count) { $out | Select-Object -Last 15; throw "Self-test failed" }
     Write-Host "Self-test passed." -ForegroundColor Green
 }
 finally { Pop-Location }

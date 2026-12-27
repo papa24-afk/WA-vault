@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { motion } from "framer-motion";
-import { ArrowRight, Usb, KeyRound, HardDrive, LockKeyhole } from "lucide-react";
+import { ArrowRight, ArrowRightLeft, Usb, KeyRound, LockKeyhole } from "lucide-react";
 import { AndroidPhone, IPhone } from "../../components/DeviceArt";
 import { PageHeader, stagger } from "../../components/ui";
 import type { Platform } from "../../lib/engine";
@@ -13,19 +13,27 @@ const CARDS = [
   },
   {
     id: "ios" as Platform, title: "iPhone", art: IPhone, glow: "rgb(228 228 231 / 0.7)", wash: "rgb(160 190 255 / 0.08)",
-    blurb: "Read WhatsApp from an iTunes backup on this PC.",
-    points: [{ icon: HardDrive, text: "A backup on this PC" }, { icon: LockKeyhole, text: "Backup password, if set" }],
+    blurb: "Back up the iPhone over the cable, or use a backup already on this PC.",
+    points: [{ icon: Usb, text: "USB cable, or a backup on this PC" }, { icon: LockKeyhole, text: "Backup password, if set" }],
   },
 ];
 
-export default function DeviceSelect({ onPick }: { onPick: (p: Platform) => void }) {
+export default function DeviceSelect({ onPick, onMove }: { onPick: (p: Platform) => void; onMove?: () => void }) {
   return (
     <div>
       <PageHeader title="Which phone are we backing up?"
-        subtitle="WA-Vault turns WhatsApp's own backup into a private archive you can browse in any web browser, entirely offline." />
+        subtitle="Your WhatsApp chats become a private archive you can browse in any browser, offline." />
       <div className="grid grid-cols-2 gap-5">
         {CARDS.map((c, i) => <DeviceCard key={c.id} card={c} index={i} onPick={() => onPick(c.id)} />)}
       </div>
+      {onMove && (
+        <button onClick={onMove}
+          className="mt-5 flex w-full items-center gap-3 rounded-xl bg-white/[0.025] px-4 py-3 text-left shadow-[inset_0_0_0_1px_var(--color-line)] transition-colors hover:bg-white/[0.04] cursor-pointer">
+          <ArrowRightLeft className="size-4 shrink-0 text-[#c4a5fb]" />
+          <span className="flex-1 text-[13px] text-fg-2"><b className="font-medium text-fg">Moving to a new phone?</b> iPhone → Android or Android → iPhone, step by step.</span>
+          <ArrowRight className="size-4 text-fg-3" />
+        </button>
+      )}
     </div>
   );
 }

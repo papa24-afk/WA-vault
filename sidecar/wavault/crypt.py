@@ -181,6 +181,52 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def encrypt_crypt15(plain: Path, dst: Path, hex_key: str, template: Path,
+                    on_progress: Optional[Callable[[float, str], None]] = None) -> Path:
+    """Lock plain (a SQLite database) as a crypt15 backup that matches template, the phone's own backup:
+    the same header (WhatsApp version, feature flags, key type) with only a fresh random IV, the database
+    zlib-compressed and AES-256-GCM encrypted with the key, then the GCM tag and the MD5 of everything
+    before it, exactly as WhatsApp writes it."""
+    progress = on_progress or (lambda p, m: None)
+    key = derive_crypt15_key(normalize_key(hex_key))
+    with open(template, "rb") as f:
+        head = f.read(512)
+    if len(head) < 40:
+        raise CryptError("The original backup is too small to be a crypt15 backup.")
+    off = 2 if head[1] == 0x01 else 1
+    header = bytearray(head[: off + head[0]])
+    at = header.find(b"\x1a\x12\x0a\x10", off)  # BackupPrefix.c15_iv -> C15_IV.IV, 16 bytes
+    if at == -1 or at + 20 > len(header):
+        raise CryptError("The original backup's header has an unexpected layout, so it can't be re-created.")
+    iv = os.urandom(16)
+    header[at + 4 : at + 20] = iv
+    cipher = AES.new(key, AES.MODE_GCM, nonce=iv)
+    deflate = zlib.compressobj(6)  # what Java's Deflater does by default: a 78 9c zlib stream
+    md5 = hashlib.md5()
+    total = plain.stat().st_size or 1
+    done = 0
+    tmp = dst.with_suffix(dst.suffix + ".part")
+    try:
+        with open(plain, "rb") as fin, open(tmp, "wb") as out:
+            def put(b: bytes) -> None:
+                out.write(b)
+                md5.update(b)
+
+            put(bytes(header))
+            for chunk in iter(lambda: fin.read(CHUNK), b""):
+                done += len(chunk)
+                put(cipher.encrypt(deflate.compress(chunk)))
+                progress(done / total * 100, f"Encrypting {done / 1048576:.1f} / {total / 1048576:.1f} MB")
+            put(cipher.encrypt(deflate.flush()))
+            put(cipher.digest())
+            out.write(md5.digest())
+        os.replace(tmp, dst)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return dst
+
+
 def encrypt_crypt15_for_test(plain_db: bytes, hex_key: str) -> bytes:
     """Build a crypt15-shaped file. Only used by `selftest`."""
     key = derive_crypt15_key(normalize_key(hex_key))

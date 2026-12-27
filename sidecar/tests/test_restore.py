@@ -49,12 +49,12 @@ def tree_hash(root: Path) -> dict:
 
 
 # ------------------------------------------------------------------ 1. selftest
-print("1) selftest (Android + iPhone with restorable copy)")
+print("1) selftest (Android + iPhone with restorable copy + Android-to-iPhone + iPhone-to-Android)")
 out = Path(tempfile.mkdtemp(prefix="wv-t-"))
 rc, ev = run(sidecar.cmd_selftest, argparse.Namespace(which="all", out=str(out), engine="builtin"))
 done = [e for e in ev if e["type"] == "done"]
-check("both pipelines finished", rc == 0 and len(done) == 2, str([e.get("message") for e in ev if e["type"] == "error"]))
-ios_job = next(Path(e["jobDir"]) for e in done if e.get("platform") == "ios")
+check("all four pipelines finished", rc == 0 and len(done) == 4, str([e.get("message") for e in ev if e["type"] == "error"]))
+ios_job = next(Path(e["jobDir"]) for e in done if e.get("platform") == "ios" and not e.get("transfer"))
 check("iPhone archive contains restorable backup copy", (ios_job / "iPhoneBackup").is_dir()
       and any((ios_job / "iPhoneBackup").glob("*/Manifest.db")))
 

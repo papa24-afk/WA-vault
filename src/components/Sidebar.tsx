@@ -1,11 +1,12 @@
 import { motion } from "framer-motion";
-import { Plus, Archive, SlidersHorizontal, LifeBuoy } from "lucide-react";
+import { Plus, Archive, SlidersHorizontal, LifeBuoy, ArrowRightLeft } from "lucide-react";
 import { cx } from "../lib/format";
 
-export type View = "backup" | "archives" | "settings" | "help";
+export type View = "backup" | "move" | "archives" | "settings" | "help";
 
 const NAV: { id: View; label: string; icon: typeof Plus; tint: string }[] = [
   { id: "backup", label: "New Backup", icon: Plus, tint: "linear-gradient(180deg,#34d77f,#16a058)" },
+  { id: "move", label: "Move chats", icon: ArrowRightLeft, tint: "linear-gradient(180deg,#a578f7,#7a48e0)" },
   { id: "archives", label: "Archives", icon: Archive, tint: "linear-gradient(180deg,#5aa9f5,#2c78d6)" },
   { id: "settings", label: "Settings", icon: SlidersHorizontal, tint: "linear-gradient(180deg,#8e8e96,#5c5c64)" },
   { id: "help", label: "Help", icon: LifeBuoy, tint: "linear-gradient(180deg,#f5a54a,#e07a1f)" },
