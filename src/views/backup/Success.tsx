@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { ArrowUpRight, FolderOpen, Plus, ShieldCheck, AlertTriangle, FileCheck2 } from "lucide-react";
+import { ArrowUpRight, ArrowRight, ArrowRightLeft, FolderOpen, Plus, ShieldCheck, AlertTriangle, FileCheck2 } from "lucide-react";
 import { Button, Callout } from "../../components/ui";
 import { LogConsole } from "./Progress";
 import { api, isTauri, type RunState } from "../../lib/engine";
@@ -8,7 +8,7 @@ import { fmtBytes, fmtDuration, n } from "../../lib/format";
 
 const ease = [0.16, 1, 0.3, 1] as const;
 
-export default function Success({ run, onNew }: { run: RunState; onNew: () => void }) {
+export default function Success({ run, onNew, onContinue }: { run: RunState; onNew: () => void; onContinue?: () => void }) {
   const r = run.result!;
   const s = r.stats;
   const [err, setErr] = useState("");
@@ -39,8 +39,20 @@ export default function Success({ run, onNew }: { run: RunState; onNew: () => vo
         className="mt-7 text-[34px] font-semibold tracking-[-0.03em]">Your chats are safe.</motion.h1>
       <motion.p initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.18, duration: 0.6, ease }}
         className="mx-auto mt-2 max-w-[460px] text-[14px] leading-relaxed text-fg-2">
-        A self-contained archive is ready. It opens in any browser, works with no internet, and you can copy the folder anywhere.
+        Open it in any browser, even offline. You can copy the folder anywhere.
       </motion.p>
+
+      {onContinue && (
+        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.22, duration: 0.6, ease }}
+          className="mx-auto mt-7 flex max-w-[520px] items-center gap-4 rounded-2xl bg-[#a578f7]/[0.08] px-5 py-4 text-left shadow-[inset_0_0_0_1px_rgb(165_120_247/0.3)]">
+          <ArrowRightLeft className="size-5 shrink-0 text-[#c4a5fb]" />
+          <div className="min-w-0 flex-1">
+            <div className="text-[14px] font-semibold">This phone is backed up</div>
+            <div className="text-[12.5px] text-fg-3">Go back to Move chats for the next step.</div>
+          </div>
+          <Button variant="primary" trailing={ArrowRight} onClick={onContinue}>Continue</Button>
+        </motion.div>
+      )}
 
       {/* Hero action */}
       <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.26, duration: 0.7, ease }}
@@ -75,12 +87,10 @@ export default function Success({ run, onNew }: { run: RunState; onNew: () => vo
         ))}
       </div>
 
-      <div className="mt-4 flex items-center gap-3 rounded-xl bg-white/[0.025] px-4 py-3 text-left shadow-[inset_0_0_0_1px_var(--color-line)]">
+      <div className="mt-4 flex items-center gap-3 rounded-xl bg-white/[0.025] px-4 py-3 text-left shadow-[inset_0_0_0_1px_var(--color-line)]"
+        title="Includes manifest.json with SHA-256 hashes of the source files">
         <FileCheck2 className="size-4 shrink-0 text-fg-3" />
-        <div className="min-w-0 flex-1">
-          <div className="selectable truncate font-mono text-[11.5px] text-fg-2" title={r.jobDir}>{r.jobDir}</div>
-          <div className="text-[11px] text-fg-4">Includes manifest.json with SHA-256 hashes of the source files</div>
-        </div>
+        <div className="selectable min-w-0 flex-1 truncate font-mono text-[11.5px] text-fg-2">{r.jobDir}</div>
       </div>
 
       <div className="mt-4 space-y-2 text-left">

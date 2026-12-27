@@ -1,5 +1,6 @@
-import { forwardRef, type ButtonHTMLAttributes, type ReactNode, type ComponentType, type SVGProps } from "react";
-import { motion } from "framer-motion";
+import { forwardRef, useState, type ButtonHTMLAttributes, type ReactNode, type ComponentType, type SVGProps } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { ChevronRight, Eye, EyeOff, Lock } from "lucide-react";
 import { cx } from "../lib/format";
 
 type Icon = ComponentType<SVGProps<SVGSVGElement> & { size?: number | string; strokeWidth?: number | string }>;
@@ -145,6 +146,54 @@ export function Callout({ tone = "info", icon: I, children }: { tone?: "info" | 
     <div className={cx("flex gap-2.5 rounded-lg px-3 py-2.5 text-[12.5px] leading-relaxed", tones[tone])}>
       {I && <I className="mt-[2px] size-[15px] shrink-0" strokeWidth={2} />}
       <div className="min-w-0">{children}</div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ More: the long explanation, folded away */
+export function More({ label = "How it works", children }: { label?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
+        className="inline-flex items-center gap-1 text-[12px] font-medium text-fg-3 hover:text-fg-2 cursor-pointer">
+        <ChevronRight className={cx("size-3.5 transition-transform duration-200", open && "rotate-90")} />{label}
+      </button>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2 }} className="overflow-hidden">
+            <div className="max-w-[640px] pl-[18px] pt-1.5 text-[12.5px] leading-relaxed text-fg-3">{children}</div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ Password (iPhone backup password) */
+export function PasswordField({ value, onChange, title = "iPhone backup password", hint = "The one set in iTunes or Apple Devices. Never saved." }: {
+  value: string; onChange: (v: string) => void; title?: string; hint?: ReactNode;
+}) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="surface rounded-2xl p-5">
+      <div className="flex items-center gap-3">
+        <span className="grid size-9 place-items-center rounded-[10px] bg-white/[0.06] text-fg-2"><Lock className="size-[17px]" /></span>
+        <div>
+          <div className="text-[14px] font-semibold">{title}</div>
+          <div className="text-[12px] text-fg-3">{hint}</div>
+        </div>
+      </div>
+      <div className="relative mt-4">
+        <input type={show ? "text" : "password"} value={value} onChange={(e) => onChange(e.target.value)}
+          placeholder="Enter password" autoComplete="off" spellCheck={false} aria-label={title}
+          className="h-11 w-full rounded-[10px] bg-black/30 pl-3.5 pr-11 text-[14px] text-fg outline-none placeholder:text-fg-4 shadow-[inset_0_0_0_1px_var(--color-line)] transition-shadow focus:shadow-[inset_0_0_0_1px_rgb(47_210_122/0.5)]" />
+        <button type="button" onClick={() => setShow(!show)} aria-label={show ? "Hide password" : "Show password"}
+          className="absolute right-1.5 top-1.5 grid size-8 place-items-center rounded-lg text-fg-3 hover:bg-white/[0.06] hover:text-fg cursor-pointer">
+          {show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+        </button>
+      </div>
     </div>
   );
 }

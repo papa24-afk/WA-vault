@@ -18,8 +18,8 @@ export default function ConnectPhone({ phone, layoutId }: { phone: PhoneWatch; l
   const c = {
     ready: { title: "", text: "" },
     scanning: { title: "Looking for your phone…", text: "This takes a few seconds." },
-    waiting: { title: "Waiting for your phone", text: "Plug it in with a data cable and unlock it. It shows up here by itself. Nothing? Check that USB debugging is on, or try another cable; many only charge." },
-    unauthorized: { title: "Check your phone", text: "Unlock it and tap Allow on “Allow USB debugging?”. Tick “Always allow from this computer”." },
+    waiting: { title: "Waiting for your phone", text: "Plug it in and unlock it. Nothing? Check USB debugging is on, or try another cable." },
+    unauthorized: { title: "Check your phone", text: "Tap Allow on “Allow USB debugging?”." },
     error: { title: "Couldn't talk to ADB", text: error },
   }[conn];
   return (

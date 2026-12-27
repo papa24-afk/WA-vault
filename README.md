@@ -29,11 +29,12 @@
 ## ✨ Why WA-Vault?
 
 - **Single Portable Executable (`~31 MB`)** — The React UI, Python decryption/export engine, Google's ADB, and the WebView2 loader are all packed into `WA-Vault.exe`. Nothing to install, no admin rights required.
-- **100% Offline & Private** — Never uses the internet. The engine only talks to your phone over USB or, if you choose it, your own Wi-Fi (ADB, encrypted), or reads local iTunes/Apple Devices backups on disk.
+- **100% Offline & Private** — Your chats, keys and passwords never leave the PC. The engine only talks to your phone over USB or, if you choose it, your own Wi-Fi (ADB, encrypted), to an iPhone over its cable, or reads iPhone backups on disk. The one time WA-Vault goes online is if you click **Install iPhone driver**: Windows then downloads Apple Devices from the Microsoft Store.
 - **No Cable Needed** — On Android 11+, pair once with a 6-digit code and back up or restore over Wi-Fi.
 - **Setup That Checks Itself** — Connect the phone and WA-Vault skips the steps you've already done, spots a missing or wrong type of WhatsApp backup, and ticks it off once it's fixed.
 - **Fail-Fast Decryption** — Decryption runs **before** pulling gigabytes of media, so a wrong 64-digit key or backup password fails in seconds.
 - **Self-Contained HTML Archive** — Generates a clean, browsable local HTML chat viewer with all CSS and JS inlined, plus a `manifest.json` with SHA-256 hashes.
+- **Move Android Chats to an iPhone** — From any Android archive, WA-Vault backs up the connected iPhone, adds the chats and media to WhatsApp inside that backup (keeping the chats already on the iPhone), and restores it, through Apple's own driver. An untouched copy of the iPhone's backup is kept on the PC.
 
 > On first launch, `WA-Vault.exe` unpacks itself once to `%LOCALAPPDATA%\app.wavault.desktop\` and reuses that afterwards; a newer version unpacks fresh and removes the old copy.
 
@@ -94,8 +95,63 @@ Next time, choose **Already paired**; no code needed. If the phone isn't found a
 
 ```text
 Android: Extract DB (adb pull) → Decrypt (crypt15, 64-digit key) → Pull media → Build archive
-iPhone : Unlock backup (iTunes password) → Extract ChatStorage.sqlite → Extract media → Build archive
+iPhone : [Back up the connected iPhone] → Unlock backup (iTunes password) → Extract ChatStorage.sqlite
+                → Extract media → Build archive
+Restore iPhone: Check iPhone (Find My, iOS version, password) → Stage the saved backup → Restore iPhone
+Move to iPhone: Read Android archive → Back up iPhone → Merge chats into ChatStorage.sqlite → Add media
+                → Check backup with a second reader + save archive → Restore iPhone
+iPhone chats → Android: Decrypt Android archive's crypt15 → Back up iPhone (or use an iPhone archive)
+                → Merge chats into msgstore.db → Add media → Re-lock with the same key + read back → New archive
+                → (Restore puts it on the Android phone)
 ```
+
+### iPhone backup and restore, without opening Apple Devices
+
+- **New Backup → iPhone → Connected iPhone** backs the iPhone up over the cable with MobileBackup2 (the same full backup as Apple Devices' Back Up Now), straight into the new archive's `iPhoneBackup/<udid>/`, then reads WhatsApp from it. With **Keep a restorable copy** on, that backup *is* the archive's restorable copy (no second copy); off, it's deleted once the chats are read. Before backing up it checks that WhatsApp is installed and that a password was given if the iPhone encrypts its backups. If reading fails afterwards (for example a mistyped password), the backup is kept so a retry with **Backup on this PC** doesn't have to back up the iPhone again.
+- **Backup on this PC** still reads backups made by iTunes or Apple Devices.
+- **Archives → Restore** on an iPhone archive restores the connected iPhone from the saved backup. Before anything is sent it checks Find My (must be off), the iOS version (the iPhone's must be the same or newer than the backup's), and the backup password (unlocked locally first). The restore runs from a staging folder of hard links with real copies of `Manifest.plist`, `Manifest.db`, `Info.plist` and `Status.plist`, so nothing the iPhone writes can change the saved backup; the staging folder is removed afterwards. Cancel isn't offered and the window won't close while the iPhone is being restored. **Copy the backup for their Restore Backup instead** keeps the old route through Apple Devices.
+- Tests: `python sidecar/tests/test_iphone_direct.py` (simulated iPhone).
+
+### Move chats (guided)
+
+The **Move chats** page in the sidebar walks through either direction as a checklist, and makes clear that both phones get backed up first:
+
+- **iPhone → Android:** 1. back up the Android phone (WhatsApp with the 64-digit key backup; no chats needed), 2. back up the iPhone, 3. move the chats (opens Move to Android with both archives chosen), 4. restore on the Android phone.
+- **Android → iPhone:** 1. back up the Android phone, 2. the iPhone is backed up automatically when the move starts, 3. move the chats and restore the iPhone (opens Move to iPhone).
+
+Each **Back up** button opens New Backup with that phone already chosen, and a **Continue** button on the done screen leads back to the checklist. It picks the newest suitable archive of each kind (with a picker when there are several) and warns when one is more than a day old. The Archives buttons below still work as shortcuts.
+
+### Move to iPhone
+
+**Archives → Move to iPhone** on an Android archive. Needs Apple's iPhone driver (see below), WhatsApp set up on the iPhone with the same number, Find My turned off, and the iPhone backup password if it encrypts its backups.
+
+### Apple's iPhone driver (one click)
+
+A connected iPhone is reached through Apple's device service (`127.0.0.1:27015`), which comes with Apple Devices or iTunes. Apple doesn't allow its driver files to be redistributed, so WA-Vault doesn't bundle them. When **Find iPhone** finds no driver, it offers **Install iPhone driver** (`src-tauri/src/apple.rs`):
+
+- Installs **Apple Devices** (Microsoft Store product `9NP83LWLPZ9K`, publisher Apple Inc., about 240 MB) with `winget --source msstore`, then starts it once: its first start sets up Apple's USB driver, and Windows then starts its device process at sign-in. Nobody has to use the app.
+- iTunes (desktop) with its service stopped: starts `Apple Mobile Device Service` (Windows asks for admin permission).
+- No winget on the PC: opens Apple Devices' Microsoft Store page instead.
+
+- The iPhone is backed up first, and an untouched copy of that backup is kept in `iPhoneBackup-original/`. Nothing on the iPhone changes until the final restore step.
+- Chats are matched by WhatsApp ID (phone number or LID) and messages already on the iPhone are skipped, so running it twice doesn't duplicate anything.
+- Encrypted and unencrypted iPhone backups are both supported. The merged backup is read back with a second, independent library before the iPhone is touched.
+- The merged backup is saved as a normal iPhone archive, so if the restore fails, **Restore** in Archives can restore it again.
+- Cancel isn't offered during the restore (the app also won't close then): stopping half-way could leave the iPhone half-restored.
+- Not moved: system notices, view-once media, calls, polls, status updates and channels.
+- Tests: `python sidecar/tests/test_transfer.py` (synthetic backups checked with pyiosbackup and iphone_backup_decrypt; the connected-iPhone path runs against a simulated device).
+
+### iPhone chats → Android (no WhatsApp downgrade)
+
+**Archives → Move to Android** on an iPhone archive (then pick the Android archive), or **Add iPhone chats** on an Android archive that has `msgstore.db.crypt15` (needs the 64-digit key). The chats come from a connected iPhone (backed up first, through Apple's iPhone driver) or from an iPhone archive.
+
+- The Android archive's own backup is decrypted, the iPhone chats are added to that same database (same WhatsApp version, so no schema change), and it's encrypted again with the same key and the original header (new IV). The result is decrypted again and compared before it's saved.
+- Saved as a new Android archive `<name>-from-iphone`; the old one is untouched (its media is hard-linked, new media is copied in). Neither phone is changed.
+- Chats are matched by phone number or LID (WhatsApp's `jid_map`), messages already in the Android backup are skipped, and merged chats keep date order. A chat that lands in one of the hidden rows WhatsApp keeps per contact is un-hidden, so it shows in the list.
+- **Only the iPhone chats** (switch): the Android backup's own person and group chats are deleted from the copy first, with every row that points at their messages or chats (WhatsApp's `msgstore.db` has no foreign keys or triggers, so each table is cleared by its `*message_row_id` / `chat_row_id` columns) and their group member lists. Kept: WhatsApp's setup (key, header, schema, `jid`, `jid_map`, props), the hidden per-contact rows (which hold at most WhatsApp's own notices), channels, status updates and the call list. The database is then vacuumed so the old rows don't linger in free pages, and integrity-checked. The archive is saved as `<name>-iphone-chats`, without the old Android media; the original archive keeps everything.
+- Then: clear WhatsApp's data on the Android phone, **Restore** the new archive, open WhatsApp, verify the number, enter the key.
+- Not moved: system notices, calls, polls, status updates and channels. Reactions, replies' quote previews and thumbnails aren't carried over.
+- Tests: `python sidecar/tests/test_to_android.py`.
 
 ### Output Folder Structure
 
@@ -106,6 +162,12 @@ Documents/WA-Vault Backups/2026-12-03_101500_Galaxy-S23/
 ├─ WhatsApp/Media/…    (Android)   or   iPhone/Message/Media/… (iPhone)
 ├─ WhatsApp/Databases/ msgstore.db.crypt15 (+ decrypted msgstore.db if "Keep database" is on)
 └─ manifest.json       device, source, SHA-256 hashes, counts
+
+Documents/WA-Vault Backups/2026-12-26_101500_Kwames-iPhone-from-android/   (Move to iPhone)
+├─ index.html, chats/, iPhone/   the merged chats, viewable like any archive
+├─ iPhoneBackup/<udid>/          the merged backup that was restored to the iPhone
+├─ iPhoneBackup-original/<udid>/ the iPhone's backup from before the move (hard-linked where possible)
+└─ manifest.json                 includes "transfer": counts of moved, merged and skipped messages
 ```
 
 ---
@@ -120,7 +182,7 @@ wa-vault/
 │  ├─ App.tsx                   Shell: title bar + sidebar + views
 │  ├─ components/               TitleBar, Sidebar, Stepper, KeyInput, DeviceArt, UI kit
 │  ├─ views/backup/             DeviceSelect → Guide → Android/IosSetup → Progress → Success
-│  ├─ views/                    Archives, Settings, Help
+│  ├─ views/                    Archives, Restore, Transfer (Move to iPhone), Settings, Help
 │  └─ lib/                      engine.ts (Tauri bridge + run state), settings, format
 ├─ src-tauri/                   Rust (Tauri 2) desktop host
 │  ├─ src/lib.rs                Runs engine, streams events, cancel (kills process tree), open/reveal
@@ -130,8 +192,10 @@ wa-vault/
 │  └─ resources/platform-tools/ adb.exe + DLLs               (fetched by scripts/fetch-adb.ps1)
 ├─ launcher/                    Tiny wrapper that carries the app + WebView2Loader.dll → WA-Vault.exe
 ├─ sidecar/                     Python engine → PyInstaller --onefile
-│  ├─ sidecar.py                CLI: detect | wireless-scan | wireless-connect | ios-scan | backup | restore | selftest
-│  └─ wavault/                  adb.py, wireless.py (Wi-Fi pairing), crypt.py (crypt15), ios.py, exporter.py (HTML viewer), protocol.py
+│  ├─ sidecar.py                CLI: detect | wireless-scan | wireless-connect | ios-scan | iphone-detect | backup | restore | transfer | selftest
+│  └─ wavault/                  adb.py, wireless.py (Wi-Fi pairing), crypt.py (crypt15), ios.py, exporter.py (HTML viewer), protocol.py,
+│                               iphone.py (iPhone via Apple's driver), backup_edit.py (edit iPhone backups), transfer.py (Android → iPhone chats),
+│                               testdata.py (synthetic databases and backups for the tests)
 ├─ scripts/                     release.ps1, build-sidecar.ps1, fetch-adb.ps1
 └─ .github/workflows/build.yml  Optional cloud build on GitHub Actions
 ```
@@ -207,5 +271,8 @@ Other Android phones should work but haven't been tested yet. If you try one, pl
 
 - **Android:** Supports **crypt15** backups made with a **64-digit key**. Password-protected encrypted backups and `crypt12`/`crypt14` require the key file, which cannot be read without root.
 - **Wi-Fi:** Needs Android 11+ and a network that lets devices see each other. Tests: `python -I sidecar/tests/test_wireless.py`.
-- **iPhone:** Requires a local backup made with Apple Devices or iTunes on this PC.
+- **iPhone:** Needs Apple's iPhone driver (WA-Vault installs it on request) and a cable, or a backup already on this PC. Backing up and restoring a connected iPhone directly isn't tested on a real iPhone yet; the tests use a simulated device, plus a check against a real encrypted iPhone backup.
+- **Move to iPhone:** Not yet tested on a real iPhone; the automated tests use synthetic backups and a simulated device. It restores the whole iPhone from the backup made at the start, so anything new on the iPhone during the move isn't kept. Needs Apple's iPhone driver (WA-Vault installs it on request), Find My off, and a cable. WhatsApp Business archives go to WhatsApp Business on the iPhone.
+- **iPhone chats → Android:** Not yet tested with WhatsApp on a real phone; the tests use a database with the real WhatsApp 2.26 layout and a crypt15 header laid out like a real one. The restored phone only has the Android archive's chats plus the iPhone's, so use a fresh Android archive. "Only the iPhone chats" was checked on a copy of a real Samsung backup's database (integrity, schema, no dangling rows), not yet by restoring it with WhatsApp.
+- **Licence of a bundled library:** Everything that talks to a connected iPhone (backup, restore, Move to iPhone) uses [pymobiledevice3](https://github.com/doronz88/pymobiledevice3), which is licensed **GPL-3.0-or-later** and is bundled into `wa-vault-engine.exe`. Distributing builds that include it means meeting the GPL-3.0's terms for that engine.
 - **Contact Names:** On Android, names come from `wa.db` when included in the backup (WhatsApp 2.26+). Otherwise, provide a `.vcf` exported from your phone's Contacts app or Google Contacts (**Contact names → Add .vcf**, or `--contacts-vcf` / `--country-code` on the engine) to match names to phone numbers offline. Without either, chats display phone numbers. Tests: `python -I sidecar/tests/test_vcard.py`.

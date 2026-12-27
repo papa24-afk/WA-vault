@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, animate, motion, useMotionValue, useTransform } from "framer-motion";
 import {
   Database, KeyRound, Images, LayoutPanelLeft, Check, Square, Terminal, ChevronDown, AlertTriangle, XCircle,
-  RotateCcw, ChevronLeft, Copy, Minus,
+  RotateCcw, ChevronLeft, Copy, Minus, Smartphone,
 } from "lucide-react";
 import { Button, Callout } from "../../components/ui";
 import { STAGE_ORDER, type RunState, type StageId } from "../../lib/engine";
 import { cx, fmtDuration } from "../../lib/format";
 
-const ICON: Record<StageId, typeof Database> = { extract_db: Database, decrypt: KeyRound, pull_media: Images, snapshot: Copy, export: LayoutPanelLeft };
+const ICON: Record<StageId, typeof Database> = { backup: Smartphone, extract_db: Database, decrypt: KeyRound, pull_media: Images, snapshot: Copy, export: LayoutPanelLeft };
 
 /* ------------------------------------------------------------------ ring: one arc segment per stage */
 function StageRing({ run }: { run: RunState }) {
@@ -166,7 +166,9 @@ export default function Progress({ run, onCancel, onRetry, onBack }: { run: RunS
           <p className="mt-1.5 text-[13.5px] text-fg-2">
             {run.error ? "Nothing was sent anywhere. Fix the issue below and try again."
               : run.cancelled ? "Files copied so far are still in the output folder."
-              : run.platform === "android" ? "Keep the phone unlocked and connected. You can keep using your PC." : "Reading from the backup on this PC."}
+              : run.platform === "android" ? "Keep the phone unlocked and connected. You can keep using your PC."
+              : run.stages.backup.status !== "skipped" ? "Keep the iPhone connected and unlocked until the backup is done. Nothing on it changes."
+              : "Reading from the backup on this PC."}
           </p>
         </div>
         {run.running && <Button variant="danger" icon={Square} onClick={onCancel}>Cancel</Button>}

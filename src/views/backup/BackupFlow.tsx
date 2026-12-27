@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { ArrowRightLeft } from "lucide-react";
 import Stepper from "../../components/Stepper";
 import DeviceSelect from "./DeviceSelect";
 import Guide from "./Guide";
@@ -19,12 +20,18 @@ const page = {
   exit: (dir: number) => ({ opacity: 0, x: dir * -20, filter: "blur(4px)", transition: { duration: 0.2 } }),
 };
 
-export default function BackupFlow({ run, settings, onFinished }: {
+export default function BackupFlow({ run, settings, onFinished, preset, onMove, onContinue }: {
   run: ReturnType<typeof useEngineRun>; settings: Settings; onFinished: () => void;
+  /** Opened from Move chats: start at this phone's guide. */
+  preset?: Platform | null;
+  /** Open Move chats. */
+  onMove?: () => void;
+  /** Set when this backup is a step of Move chats: leads back there once it's done. */
+  onContinue?: () => void;
 }) {
-  const [step, setStep] = useState<Step>(run.state.running ? 3 : run.state.result ? 4 : 0);
+  const [step, setStep] = useState<Step>(run.state.running ? 3 : preset ? 1 : run.state.result ? 4 : 0);
   const [dir, setDir] = useState(1);
-  const [platform, setPlatform] = useState<Platform>(run.state.platform);
+  const [platform, setPlatform] = useState<Platform>(run.state.running ? run.state.platform : preset ?? run.state.platform);
   const last = useRef<BackupOptions | null>(null);
 
   const go = (s: Step) => { setDir(s > step ? 1 : -1); setStep(s); };
@@ -37,13 +44,20 @@ export default function BackupFlow({ run, settings, onFinished }: {
 
   return (
     <div>
+      {onContinue && step < 4 && (
+        <div className="mb-5 flex items-center gap-3 rounded-xl bg-[#a578f7]/[0.08] px-4 py-2.5 text-[12.5px] text-fg-2 shadow-[inset_0_0_0_1px_rgb(165_120_247/0.25)]">
+          <ArrowRightLeft className="size-4 shrink-0 text-[#c4a5fb]" />
+          <span className="flex-1">Moving chats: back up the {platform === "android" ? "Android phone" : "iPhone"} here, then you'll go back to the next step.</span>
+          <button onClick={onContinue} className="text-[12px] font-medium text-fg-3 hover:text-fg-2 cursor-pointer">Back to Move chats</button>
+        </div>
+      )}
       <div className="mb-8 flex items-center justify-between">
         <Stepper step={step} />
         <span className="text-[12px] text-fg-4">{step > 0 && (platform === "android" ? "Android" : "iPhone")}</span>
       </div>
       <AnimatePresence mode="wait" custom={dir} initial={false}>
         <motion.div key={step} custom={dir} variants={page} initial="initial" animate="animate" exit="exit">
-          {step === 0 && <DeviceSelect onPick={(p) => { setPlatform(p); go(1); }} />}
+          {step === 0 && <DeviceSelect onPick={(p) => { setPlatform(p); go(1); }} onMove={onMove} />}
           {step === 1 && <Guide platform={platform} onBack={() => go(0)} onDone={() => go(2)} />}
           {step === 2 && platform === "android" && <AndroidSetup settings={settings} onBack={() => go(1)} onStart={start} />}
           {step === 2 && platform === "ios" && <IosSetup settings={settings} onBack={() => go(1)} onStart={start} />}
@@ -51,7 +65,7 @@ export default function BackupFlow({ run, settings, onFinished }: {
             <Progress run={run.state} onCancel={run.cancel} onBack={() => go(2)}
               onRetry={() => last.current && start(last.current)} />
           )}
-          {step === 4 && run.state.result && <Success run={run.state} onNew={() => go(0)} />}
+          {step === 4 && run.state.result && <Success run={run.state} onNew={() => go(0)} onContinue={onContinue} />}
         </motion.div>
       </AnimatePresence>
     </div>

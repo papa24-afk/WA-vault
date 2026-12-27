@@ -75,8 +75,8 @@ export default function WirelessConnect({ onConnected }: { onConnected: (serial:
 
       <p className="mt-3 text-[12.5px] leading-relaxed text-fg-3">
         {pairing
-          ? <>On the phone, open <b className="text-fg-2">Developer options → Wireless debugging</b>, turn it on, and tap <b className="text-fg-2">Pair device with pairing code</b>. Keep that window open.</>
-          : <>On the phone, open <b className="text-fg-2">Developer options → Wireless debugging</b> and use the <b className="text-fg-2">IP address &amp; Port</b> on that screen.</>}
+          ? <>On the phone: <b className="text-fg-2">Developer options → Wireless debugging → Pair device with pairing code</b>.</>
+          : <>On the phone: <b className="text-fg-2">Developer options → Wireless debugging</b>, then use the IP address &amp; port shown.</>}
       </p>
 
       <div className="mt-3 flex gap-3">
@@ -108,7 +108,7 @@ export default function WirelessConnect({ onConnected }: { onConnected: (serial:
       )}
 
       <div className="mt-3 flex-1 space-y-2">
-        {needAddress && !pairing && !error && <Callout tone="info" icon={CheckCircle2}>Paired. Now enter the address on the Wireless debugging screen to connect.</Callout>}
+        {needAddress && !pairing && !error && <Callout tone="info" icon={CheckCircle2}>Paired. Now enter the address from the Wireless debugging screen.</Callout>}
         {error && <Callout tone="danger" icon={AlertTriangle}><span className="selectable">{error}</span></Callout>}
       </div>
 

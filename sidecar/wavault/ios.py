@@ -168,12 +168,37 @@ class IosBackup:
         rows = self._rows(DB_REL)
         if not rows:
             raise IosError("WhatsApp's ChatStorage.sqlite is not in this backup. Is WhatsApp installed on that iPhone?")
-        if self._enc:
-            self._enc.extract_file(relative_path=DB_REL, domain_like=self.domain, output_filename=str(dest))
-        else:
-            fid = rows[0][0]
-            shutil.copyfile(self.dir / fid[:2] / fid, dest)
+        self._copy_out(DB_REL, dest)
+        # The newest messages can still be in WhatsApp's write-ahead log: fold them into the database.
+        # (SQLite rebuilds the -shm index itself, so only the log is needed.)
+        wal = Path(f"{dest}-wal")
+        wal.unlink(missing_ok=True)
+        try:
+            if self._rows(DB_REL + "-wal"):
+                self._copy_out(DB_REL + "-wal", wal)
+        except Exception:  # noqa: BLE001 - no usable log: the database file alone is still complete up to its last checkpoint
+            wal.unlink(missing_ok=True)
+        if wal.is_file() and wal.stat().st_size:
+            con = sqlite3.connect(dest)
+            try:
+                con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                con.execute("PRAGMA journal_mode=DELETE")
+            finally:
+                con.close()
+        for ext in ("-wal", "-shm"):
+            Path(f"{dest}{ext}").unlink(missing_ok=True)
         return dest
+
+    def _copy_out(self, rel: str, dest: Path) -> None:
+        if self._enc:
+            self._enc.extract_file(relative_path=rel, domain_like=self.domain, output_filename=str(dest))
+        else:
+            fid = self._rows(rel)[0][0]
+            src = self.dir / fid[:2] / fid
+            if src.is_file():
+                shutil.copyfile(src, dest)
+            else:
+                dest.write_bytes(b"")  # an empty file has no payload in the backup
 
     def extract_media(self, out_root: Path, progress: Progress) -> dict:
         """Recreate <out_root>/Message/Media/... exactly as WhatsApp references it."""

@@ -24,15 +24,37 @@ RESTORE_STAGES = [
     ("push_media", "Copying media to phone", 75),
 ]
 IOS_STAGES = [
+    ("backup", "Backing up the iPhone", 45),  # only when WA-Vault backs up a connected iPhone itself
     ("decrypt", "Unlocking backup", 10),
     ("extract_db", "Extracting database", 10),
     ("pull_media", "Extracting media", 40),
     ("snapshot", "Saving restorable copy", 15),
     ("export", "Building archive", 25),
 ]
-RESTORE_IOS_STAGES = [
+RESTORE_IOS_STAGES = [  # copy the saved backup back for Apple Devices' own Restore Backup
     ("safety", "Setting the current backup aside", 5),
     ("push_db", "Putting the saved backup back", 95),
+]
+RESTORE_IPHONE_STAGES = [  # restore a connected iPhone directly
+    ("check", "Checking the iPhone", 4),
+    ("prepare", "Preparing the saved backup", 4),
+    ("restore", "Restoring the iPhone", 92),
+]
+TRANSFER_STAGES = [  # Android archive -> connected iPhone
+    ("read_android", "Reading the Android chats", 4),
+    ("backup", "Backing up the iPhone", 36),
+    ("convert", "Adding the chats", 8),
+    ("media", "Adding photos, videos and files", 12),
+    ("export", "Checking and saving the archive", 12),
+    ("restore", "Restoring the iPhone", 28),
+]
+TO_ANDROID_STAGES = [  # iPhone chats -> an Android archive's WhatsApp backup (nothing on either phone changes)
+    ("read_android", "Opening the Android backup", 6),
+    ("iphone", "Reading the iPhone chats", 34),
+    ("convert", "Adding the chats", 12),
+    ("media", "Adding photos, videos and files", 14),
+    ("encrypt", "Locking the new backup with your key", 10),
+    ("export", "Checking and saving the archive", 24),
 ]
 
 _out = sys.stdout

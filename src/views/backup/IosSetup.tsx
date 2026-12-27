@@ -1,10 +1,8 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import {
-  FolderDown, Smartphone, Lock, LockOpen, Eye, EyeOff, ChevronLeft, Play, Images, Database, RefreshCw, Check,
-  AlertTriangle, Info, RotateCcw,
-} from "lucide-react";
-import { Badge, Button, Callout, Group, PageHeader, Row, Spinner, Switch, stagger } from "../../components/ui";
+import { FolderDown, Smartphone, Lock, LockOpen, ChevronLeft, Play, Images, Database, RefreshCw, Check, AlertTriangle, RotateCcw } from "lucide-react";
+import { Badge, Button, Callout, Group, More, PageHeader, PasswordField, Row, Segmented, Spinner, Switch, stagger } from "../../components/ui";
+import { IphoneCard, useIphoneFinder } from "../../components/IphoneFinder";
 import { api, isTauri, pickFolder, type BackupOptions, type IosBackupInfo } from "../../lib/engine";
 import type { Settings } from "../../lib/settings";
 import { cx, fmtBytes, fmtDate } from "../../lib/format";
@@ -14,14 +12,18 @@ const DEMO: IosBackupInfo[] = [
   { path: "C:\\Users\\you\\Apple\\MobileSync\\Backup\\00008030-000F9E8D7C6B", deviceName: "Old iPhone", product: "iPhone12,1", iosVersion: "17.6", encrypted: false, lastBackup: Date.now() / 1000 - 86400 * 40 },
 ];
 
+type Source = "iphone" | "pc";
+
 export default function IosSetup({ settings, onBack, onStart }: { settings: Settings; onBack: () => void; onStart: (o: BackupOptions) => void }) {
+  const [src, setSrc] = useState<Source>("iphone");
+  const finder = useIphoneFinder();
+  const phone = finder.phone;
   const [backups, setBackups] = useState<IosBackupInfo[]>([]);
   const [scanning, setScanning] = useState(true);
   const [selected, setSelected] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [dropError, setDropError] = useState("");
   const [password, setPassword] = useState("");
-  const [show, setShow] = useState(false);
   const [media, setMedia] = useState(settings.includeMedia);
   const [keepDb, setKeepDb] = useState(settings.keepDb);
   const [keepCopy, setKeepCopy] = useState(true);
@@ -47,7 +49,7 @@ export default function IosSetup({ settings, onBack, onStart }: { settings: Sett
 
   useEffect(() => { scan(); }, []);
 
-  // Native file drop (Tauri delivers real paths; HTML5 drop can't).
+  // Native file drop (Tauri delivers real paths; HTML5 drop can't). Dropping a folder means "use this backup".
   useEffect(() => {
     if (!isTauri) return;
     let off: (() => void) | undefined;
@@ -57,23 +59,60 @@ export default function IosSetup({ settings, onBack, onStart }: { settings: Sett
         const p = e.payload;
         if (p.type === "enter" || p.type === "over") setDragging(true);
         else if (p.type === "leave") setDragging(false);
-        else if (p.type === "drop") { setDragging(false); if (p.paths[0]) scan(p.paths[0]); }
+        else if (p.type === "drop") { setDragging(false); if (p.paths[0]) { setSrc("pc"); scan(p.paths[0]); } }
       });
     })();
     return () => off?.();
   }, []);
 
+  const live = src === "iphone";
   const chosen = backups.find((b) => b.path === selected);
-  const needsPw = !!chosen?.encrypted;
-  const ready = !!chosen && (!needsPw || password.length > 0) && !!settings.outDir;
-  const blocker = !chosen ? "Choose a backup" : needsPw && !password ? "Enter the backup password" : "";
+  const hasWa = phone?.whatsapp;
+  const needsPw = live ? !!phone?.encrypted : !!chosen?.encrypted;
+  const picked = live ? !!phone : !!chosen;
+  const blocker = live
+    ? !phone ? "Find the iPhone" : hasWa === false ? "WhatsApp isn't on this iPhone" : needsPw && !password ? "Enter the backup password" : ""
+    : !chosen ? "Choose a backup" : needsPw && !password ? "Enter the backup password" : "";
+  const ready = !blocker && !!settings.outDir;
+
+  const start = () => onStart({
+    platform: "ios", secret: needsPw ? password : "", outDir: settings.outDir, variant: "whatsapp", engine: settings.engine,
+    includeMedia: media, includeStatuses: false, keepDb, keepIosBackup: keepCopy,
+    ...(live ? { fromIphone: true, udid: phone!.udid, iosBackup: null } : { iosBackup: chosen!.path }),
+  });
 
   return (
     <div>
       <PageHeader title="Set up your iPhone backup"
-        subtitle="Back up your iPhone to this PC with iTunes or the Apple Devices app, then point WA-Vault at it. Nothing is written back to the backup." />
+        subtitle={live ? "WA-Vault backs up the iPhone to this PC and reads WhatsApp from it. The iPhone isn't changed."
+          : "Use a backup already on this PC, made by iTunes, Apple Devices or WA-Vault."} />
+
+      <div className="mb-5">
+        <Segmented layoutId="ios-src" value={src} onChange={setSrc}
+          options={[{ value: "iphone", label: "Connected iPhone" }, { value: "pc", label: "Backup on this PC" }]} />
+      </div>
 
       <div className="grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-5">
+        {live ? (
+          <div className="space-y-4">
+            <motion.div {...stagger(0)} className="space-y-4">
+              <IphoneCard finder={finder}
+                idle="Plug in the iPhone, unlock it and tap Trust."
+                badges={(p) => (
+                  <Badge tone={p.whatsapp === false ? "danger" : p.whatsapp ? "accent" : "neutral"}>
+                    {p.whatsapp === false ? "WhatsApp not installed" : p.whatsapp ? "WhatsApp" : "WhatsApp: unknown"}
+                  </Badge>
+                )} />
+            </motion.div>
+            <motion.div {...stagger(1)} className="space-y-1.5 px-1">
+              <p className="text-[12.5px] text-fg-3">Keep it connected and unlocked. The first backup can take 10–30 minutes.</p>
+              <More>
+                It's the same full backup Apple Devices' <b>Back Up Now</b> makes; Apple Devices doesn't need to be open. WA-Vault then reads
+                WhatsApp from it. If this PC is short on space, WA-Vault warns you before it starts.
+              </More>
+            </motion.div>
+          </div>
+        ) : (
         <div className="space-y-4">
           <motion.div {...stagger(0)}
             onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
@@ -109,7 +148,7 @@ export default function IosSetup({ settings, onBack, onStart }: { settings: Sett
             <div className="surface divide-y divide-line overflow-hidden rounded-xl">
               {backups.length === 0 && !scanning && (
                 <div className="px-4 py-5 text-[12.5px] leading-relaxed text-fg-3">
-                  No backups in the default iTunes / Apple Devices locations. Create one with <b className="text-fg-2">Back Up Now</b>, or drop a folder above.
+                  None found. Use <b className="text-fg-2">Connected iPhone</b> above, or drop a folder.
                 </div>
               )}
               {backups.length === 0 && scanning && <div className="flex items-center gap-2 px-4 py-5 text-[12.5px] text-fg-3"><Spinner className="size-3.5" />Searching…</div>}
@@ -133,59 +172,35 @@ export default function IosSetup({ settings, onBack, onStart }: { settings: Sett
             </div>
           </motion.div>
         </div>
+        )}
 
         <div className="space-y-4">
-          <motion.div {...stagger(2)} className="surface rounded-2xl p-5">
-            <div className="flex items-center gap-3">
-              <span className={cx("grid size-9 place-items-center rounded-[10px]", needsPw ? "bg-white/[0.06] text-fg-2" : "bg-white/[0.04] text-fg-4")}><Lock className="size-[17px]" /></span>
-              <div>
-                <div className="text-[14px] font-semibold">Backup password</div>
-                <div className="text-[12px] text-fg-3">Set in iTunes when you chose “Encrypt local backup”</div>
-              </div>
-            </div>
-            <AnimatePresence mode="wait" initial={false}>
-              {!chosen || needsPw ? (
-                <motion.div key="pw" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="mt-4">
-                  <div className="relative">
-                    <input type={show ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} disabled={!chosen}
-                      placeholder={chosen ? "Enter password" : "Choose a backup first"} autoComplete="off" spellCheck={false}
-                      className="h-11 w-full rounded-[10px] bg-black/30 pl-3.5 pr-11 text-[14px] text-fg outline-none placeholder:text-fg-4 shadow-[inset_0_0_0_1px_var(--color-line)] transition-shadow focus:shadow-[inset_0_0_0_1px_rgb(47_210_122/0.5)] disabled:opacity-50" />
-                    <button onClick={() => setShow(!show)} className="absolute right-1.5 top-1.5 grid size-8 place-items-center rounded-lg text-fg-3 hover:bg-white/[0.06] hover:text-fg cursor-pointer" aria-label="Toggle password visibility">
-                      {show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                    </button>
-                  </div>
-                  <p className="mt-2.5 text-[11.5px] leading-relaxed text-fg-3">Used once to unlock the backup keybag and kept only in memory. It is never saved.</p>
-                </motion.div>
-              ) : (
-                <motion.div key="nopw" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="mt-4">
-                  <Callout tone="info" icon={Info}>This backup isn't encrypted, so no password is needed. Encrypted backups keep more data, such as health info and saved passwords, but WhatsApp chats are included either way.</Callout>
-                </motion.div>
-              )}
-            </AnimatePresence>
-            {chosen && (
-              <div className="mt-4 flex items-center gap-2 text-[12px] text-fg-3">
-                <Badge tone={chosen.encrypted ? "accent" : "neutral"}>{chosen.encrypted ? "Encrypted" : "Not encrypted"}</Badge>
-                <span className="truncate font-mono text-[11px]" title={chosen.path}>{chosen.path.split(/[\\/]/).pop()}</span>
-              </div>
+          <AnimatePresence initial={false}>
+            {picked && needsPw && (
+              <motion.div key="pw" {...stagger(2)} exit={{ opacity: 0 }}>
+                <PasswordField value={password} onChange={setPassword} />
+              </motion.div>
             )}
-          </motion.div>
+          </AnimatePresence>
 
           <motion.div {...stagger(3)}>
             <Group title="Include">
-              <Row icon={Images} tint="linear-gradient(180deg,#a578f7,#7a48e0)" title="Photos, videos & voice notes" detail="Extracted from the backup">
+              <Row icon={Images} tint="linear-gradient(180deg,#a578f7,#7a48e0)" title="Photos, videos & voice notes">
                 <Switch checked={media} onChange={setMedia} label="Include media" />
               </Row>
-              <Row icon={Database} tint="linear-gradient(180deg,#8e8e96,#5c5c64)" title="Keep ChatStorage.sqlite" detail="Saved next to the archive">
+              <Row icon={Database} tint="linear-gradient(180deg,#8e8e96,#5c5c64)" title="Keep the WhatsApp database" detail="ChatStorage.sqlite, next to the archive">
                 <Switch checked={keepDb} onChange={setKeepDb} label="Keep database" />
               </Row>
               <Row icon={RotateCcw} tint="linear-gradient(180deg,#34d77f,#16a058)" title="Keep a restorable copy"
-                detail={`Copies the whole iPhone backup${chosen?.size ? ` (${fmtBytes(chosen.size)})` : ""} so you can restore it later. Apple Devices keeps only the latest one.`}>
+                detail={`To restore the iPhone from it later${!live && chosen?.size ? ` (${fmtBytes(chosen.size)})` : ""}`}>
                 <Switch checked={keepCopy} onChange={setKeepCopy} label="Keep restorable copy" />
               </Row>
             </Group>
           </motion.div>
-          {chosen && (Date.now() / 1000 - chosen.lastBackup) > 86400 * 7 && (
-            <Callout tone="warn" icon={AlertTriangle}>This backup is from {fmtDate(chosen.lastBackup)}. Back up again for recent chats.</Callout>
+          {!live && chosen && (Date.now() / 1000 - chosen.lastBackup) > 86400 * 7 && (
+            <Callout tone="warn" icon={AlertTriangle}>
+              This backup is from {fmtDate(chosen.lastBackup)}. Use <b>Connected iPhone</b> for recent chats.
+            </Callout>
           )}
         </div>
       </div>
@@ -194,12 +209,8 @@ export default function IosSetup({ settings, onBack, onStart }: { settings: Sett
         <Button variant="ghost" icon={ChevronLeft} onClick={onBack}>Setup guide</Button>
         <div className="flex items-center gap-4">
           {blocker && <span className="text-[12.5px] text-fg-3">{blocker}</span>}
-          <Button variant="primary" size="lg" icon={Play} disabled={!ready} className="min-w-44"
-            onClick={() => onStart({
-              platform: "ios", secret: password, outDir: settings.outDir, variant: "whatsapp", engine: settings.engine,
-              includeMedia: media, includeStatuses: false, keepDb, iosBackup: chosen!.path, keepIosBackup: keepCopy,
-            })}>
-            Start backup
+          <Button variant="primary" size="lg" icon={Play} disabled={!ready} className="min-w-44" onClick={start}>
+            {live ? "Back up and start" : "Start backup"}
           </Button>
         </div>
       </div>

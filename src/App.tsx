@@ -4,30 +4,46 @@ import TitleBar from "./components/TitleBar";
 import Sidebar, { type View } from "./components/Sidebar";
 import BackupFlow from "./views/backup/BackupFlow";
 import Archives from "./views/Archives";
+import MoveChats, { type MoveDir } from "./views/MoveChats";
 import Settings from "./views/Settings";
 import Help from "./views/Help";
-import { useEngineRun } from "./lib/engine";
+import { useEngineRun, type Platform } from "./lib/engine";
 import { useSettings } from "./lib/settings";
 
-const TITLES: Record<View, string> = { backup: "New Backup", archives: "Archives", settings: "Settings", help: "Help" };
+const TITLES: Record<View, string> = { backup: "New Backup", move: "Move chats", archives: "Archives", settings: "Settings", help: "Help" };
 
 export default function App() {
   const [view, setView] = useState<View>("backup");
   const [archiveCount, setArchiveCount] = useState(0);
   const { settings, update } = useSettings();
   const run = useEngineRun(); // lives here so a running backup survives page switches
+  // Move chats: the chosen direction, and a backup started from there (which phone, and that it should lead back).
+  const [moveDir, setMoveDir] = useState<MoveDir | null>(null);
+  const [preset, setPreset] = useState<Platform | null>(null);
+  const [backToMove, setBackToMove] = useState(false);
+
+  const nav = (v: View) => {
+    if (v !== view) { setPreset(null); setBackToMove(false); }
+    setView(v);
+  };
+  const backupFor = (p: Platform) => { setPreset(p); setBackToMove(true); setView("backup"); };
 
   return (
     <div className="flex h-full flex-col">
       <TitleBar title={TITLES[view]} />
       <div className="flex min-h-0 flex-1">
-        <Sidebar view={view} onChange={setView} archiveCount={archiveCount} />
+        <Sidebar view={view} onChange={nav} archiveCount={archiveCount} />
         <main className="ambient grain relative flex-1 overflow-y-auto">
           <AnimatePresence mode="wait">
             <motion.div key={view} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0, transition: { duration: 0.35, ease: [0.16, 1, 0.3, 1] } }}
               exit={{ opacity: 0, transition: { duration: 0.12 } }} className="relative mx-auto max-w-[1040px] px-10 pb-16 pt-8">
-              {view === "backup" && <BackupFlow run={run} settings={settings} onFinished={() => setArchiveCount((c) => c + 1)} />}
-              {view === "archives" && <Archives outDir={settings.outDir} onNew={() => setView("backup")} onCount={setArchiveCount} />}
+              {view === "backup" && (
+                <BackupFlow run={run} settings={settings} preset={preset} onFinished={() => setArchiveCount((c) => c + 1)}
+                  onMove={() => nav("move")}
+                  onContinue={backToMove ? () => { setPreset(null); setBackToMove(false); setView("move"); } : undefined} />
+              )}
+              {view === "move" && <MoveChats outDir={settings.outDir} dir={moveDir} onDir={setMoveDir} onBackup={backupFor} />}
+              {view === "archives" && <Archives outDir={settings.outDir} onNew={() => nav("backup")} onCount={setArchiveCount} />}
               {view === "settings" && <Settings settings={settings} update={update} />}
               {view === "help" && <Help />}
             </motion.div>

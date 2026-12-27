@@ -47,7 +47,7 @@ export default function AndroidSetup({ settings, onBack, onStart }: {
   return (
     <div>
       <PageHeader title="Set up your Android backup"
-        subtitle={<>WA-Vault decrypts the backup with your key <em className="not-italic text-fg">before</em> copying media, so a wrong key is caught in seconds.</>}
+        subtitle="Enter your 64-digit key and connect the phone."
         right={<Segmented layoutId="and-src" value={source} onChange={setSource} options={[{ value: "phone", label: "From phone" }, { value: "files", label: "From PC files" }]} />} />
 
       <div className="grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-5">
@@ -66,7 +66,7 @@ export default function AndroidSetup({ settings, onBack, onStart }: {
                   onPick={async () => { const p = isTauri ? await pickFile([{ name: "WhatsApp backup", extensions: ["crypt15", "db"] }]) : "C:\\Backups\\msgstore.db.crypt15"; if (p) setLocalBackup(p); }} />
                 <PathPick label="WhatsApp folder (optional)" icon={FolderOpen} value={localMedia} placeholder="The folder that contains Media/"
                   onPick={async () => { const p = isTauri ? await pickFolder("Select the WhatsApp folder") : "C:\\Backups\\WhatsApp"; if (p) setLocalMedia(p); }} />
-                {plainDb && <Callout tone="info">This is an already-decrypted database, so no key is needed.</Callout>}
+                {plainDb && <Callout tone="info">Already decrypted, so no key is needed.</Callout>}
               </motion.div>
             )}
           </AnimatePresence>
@@ -76,7 +76,7 @@ export default function AndroidSetup({ settings, onBack, onStart }: {
       <motion.div {...stagger(2)} className="mt-6 grid grid-cols-2 gap-5">
         <Group title="Include">
           <Row icon={Images} tint="linear-gradient(180deg,#a578f7,#7a48e0)" title="Photos, videos & voice notes"
-            detail={source === "files" ? "Uses the WhatsApp folder you picked" : device?.wireless ? "Copied over Wi-Fi; a USB cable is faster for large libraries" : "Copied over USB; can take a while"}>
+            detail={source === "files" ? "From the WhatsApp folder you picked" : device?.wireless ? "Over Wi-Fi; a cable is faster" : "Can take a while"}>
             <Switch checked={source === "phone" ? media : !!localMedia} disabled={source === "files"} onChange={setMedia} label="Include media" />
           </Row>
           <Row icon={CircleDashed} tint="linear-gradient(180deg,#5ec9d9,#2a95a8)" title="Saved statuses" detail="The .Statuses folder">
@@ -85,14 +85,14 @@ export default function AndroidSetup({ settings, onBack, onStart }: {
           <Row icon={Contact} tint="linear-gradient(180deg,#f7b955,#d9862a)" title="Contact names"
             detail={vcf
               ? <span className="block truncate font-mono text-[11.5px]" title={vcf}>{vcf.split(/[\\/]/).pop()}</span>
-              : "Optional: a .vcf exported from your phone's Contacts app"}>
+              : "Optional .vcf from your Contacts app"}>
             {vcf
               ? <button onClick={() => setVcf("")} aria-label="Remove contacts file" className="grid size-7 place-items-center rounded-lg text-fg-3 hover:bg-white/5 hover:text-fg-2 cursor-pointer"><X className="size-4" /></button>
               : <Button size="sm" onClick={pickVcf}>Add .vcf</Button>}
           </Row>
         </Group>
         <Group title="After export">
-          <Row icon={Database} tint="linear-gradient(180deg,#8e8e96,#5c5c64)" title="Keep decrypted database" detail="Saves msgstore.db next to the archive">
+          <Row icon={Database} tint="linear-gradient(180deg,#8e8e96,#5c5c64)" title="Keep the WhatsApp database" detail="msgstore.db, next to the archive">
             <Switch checked={keepDb} onChange={setKeepDb} label="Keep database" />
           </Row>
           <Row title={<span className="text-fg-2">Saving to</span>} detail={<span className="block truncate font-mono text-[11.5px]" title={settings.outDir}>{settings.outDir || "—"}</span>} />
@@ -160,16 +160,15 @@ function PhonePanel({ phone }: { phone: PhoneWatch }) {
           <Callout tone="warn" icon={AlertTriangle}>WhatsApp isn't on this phone, or it has never been opened.</Callout>
         ) : (
           <Callout tone="warn" icon={AlertTriangle}>
-            No backup on the phone yet. In WhatsApp: <b>Settings → Chats → Chat backup → End-to-end encrypted backup</b>, choose
-            the <b>64-digit key</b>, then tap <b>Back up</b>.
+            No backup yet. In WhatsApp, turn on the end-to-end backup with the <b>64-digit key</b> and tap <b>Back up</b>.
           </Callout>
         )}
-        {backup && stale && <div className="mt-3"><Callout tone="warn" icon={AlertTriangle}>Older than a day. Tap <b>Back up</b> in WhatsApp first to include recent messages.</Callout></div>}
-        {backup && backup.keyType === "password" && <div className="mt-3"><Callout tone="danger" icon={AlertTriangle}>This backup is protected with a <b>password</b>, whose key is held on WhatsApp's servers and can't be used offline. In WhatsApp, turn end-to-end encrypted backup off and on again, choose <b>“Use 64-digit encryption key instead”</b>, then tap <b>Back up</b>.</Callout></div>}
-        {backup && backup.crypt !== 15 && <div className="mt-3"><Callout tone="danger" icon={AlertTriangle}>This is a <Mono>crypt{backup.crypt}</Mono> backup, which can only be opened with root. In WhatsApp, turn on <b>End-to-end encrypted backup</b> with the <b>64-digit key</b>, then tap <b>Back up</b>.</Callout></div>}
+        {backup && stale && <div className="mt-3"><Callout tone="warn" icon={AlertTriangle}>Older than a day. Tap <b>Back up</b> in WhatsApp for recent messages.</Callout></div>}
+        {backup && backup.keyType === "password" && <div className="mt-3"><Callout tone="danger" icon={AlertTriangle}>This backup uses a <b>password</b>, which only works online. In WhatsApp, switch the end-to-end backup to the <b>64-digit key</b>, then tap <b>Back up</b>.</Callout></div>}
+        {backup && backup.crypt !== 15 && <div className="mt-3"><Callout tone="danger" icon={AlertTriangle}>This old <Mono>crypt{backup.crypt}</Mono> backup needs root. In WhatsApp, turn on the end-to-end backup with the <b>64-digit key</b>, then tap <b>Back up</b>.</Callout></div>}
       </div>
       {phone.watching
-        ? <div className="mt-3 flex items-center gap-1.5 text-[12px] text-fg-3"><Spinner className="size-3" />Checking for a new backup automatically</div>
+        ? <div className="mt-3 flex items-center gap-1.5 text-[12px] text-fg-3"><Spinner className="size-3" />Watching for a new backup</div>
         : <button onClick={() => phone.refresh()} className="mt-3 self-start text-[12px] font-medium text-fg-3 hover:text-fg-2 cursor-pointer">
             <span className="inline-flex items-center gap-1.5"><RefreshCw className="size-3" />Rescan</span>
           </button>}

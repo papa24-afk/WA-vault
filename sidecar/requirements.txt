@@ -3,4 +3,9 @@ pycryptodome>=3.20
 # to its built-in renderer if this is missing or fails.
 whatsapp-chat-exporter>=0.13
 iphone_backup_decrypt>=0.9
+# Move to iPhone: talks to the iPhone through Apple's driver (GPL-3.0-or-later; see README).
+pymobiledevice3>=11.84,<12
+# Editing iPhone backups (keybag, AES key wrap); both also come with pymobiledevice3.
+pyiosbackup>=0.2.4
+cryptography>=42
 pyinstaller>=6.10
