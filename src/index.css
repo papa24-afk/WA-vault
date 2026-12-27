@@ -49,7 +49,8 @@ body {
   user-select: none;
 }
 input, textarea, .selectable { user-select: text; }
-button { font: inherit; color: inherit; }
+/* Buttons inherit font and colour from Tailwind's base layer. Not repeated here: outside a layer it would
+   override every text size and colour class put on a button. */
 
 /* Surfaces ------------------------------------------------------------------ */
 .surface {

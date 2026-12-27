@@ -279,9 +279,10 @@ async function demo(dispatch: (e: Ev) => void, platform: Platform, live = false)
     base += st.weight;
     dispatch({ type: "stage", stage: st.id, status: "done", message: st.hint });
   }
+  // The same folders as the demo archives, so Move chats can pick the "new" backup.
+  const demoDir = `C:/Users/you/Documents/WA-Vault Backups/${platform === "ios" ? "2026-11-20_183000_Kwames-iPhone" : "2026-12-03_101500_Galaxy-S23"}`;
   dispatch({
-    type: "done", index: "C:/Users/you/Documents/WA-Vault Backups/2026-12-03_Galaxy-S23/index.html",
-    jobDir: "C:/Users/you/Documents/WA-Vault Backups/2026-12-03_Galaxy-S23", engine: "builtin", platform,
+    type: "done", index: `${demoDir}/index.html`, jobDir: demoDir, engine: "builtin", platform,
     stats: { chats: 184, messages: 96231, media: 13002, mediaFound: 12408, mediaFiles: 12408, mediaBytes: 8.4e9, seconds: 742 },
   });
 }

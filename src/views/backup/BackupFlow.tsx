@@ -26,8 +26,8 @@ export default function BackupFlow({ run, settings, onFinished, preset, onMove, 
   preset?: Platform | null;
   /** Open Move chats. */
   onMove?: () => void;
-  /** Set when this backup is a step of Move chats: leads back there once it's done. */
-  onContinue?: () => void;
+  /** Set when this backup is a step of Move chats: leads back there (`finished`: from the done screen). */
+  onContinue?: (finished: boolean) => void;
 }) {
   const [step, setStep] = useState<Step>(run.state.running ? 3 : preset ? 1 : run.state.result ? 4 : 0);
   const [dir, setDir] = useState(1);
@@ -48,7 +48,7 @@ export default function BackupFlow({ run, settings, onFinished, preset, onMove, 
         <div className="mb-5 flex items-center gap-3 rounded-xl bg-[#a578f7]/[0.08] px-4 py-2.5 text-[12.5px] text-fg-2 shadow-[inset_0_0_0_1px_rgb(165_120_247/0.25)]">
           <ArrowRightLeft className="size-4 shrink-0 text-[#c4a5fb]" />
           <span className="flex-1">Moving chats: back up the {platform === "android" ? "Android phone" : "iPhone"} here, then you'll go back to the next step.</span>
-          <button onClick={onContinue} className="text-[12px] font-medium text-fg-3 hover:text-fg-2 cursor-pointer">Back to Move chats</button>
+          <button onClick={() => onContinue(false)} className="text-[12px] font-medium text-fg-3 hover:text-fg-2 cursor-pointer">Back to Move chats</button>
         </div>
       )}
       <div className="mb-8 flex items-center justify-between">
@@ -65,7 +65,7 @@ export default function BackupFlow({ run, settings, onFinished, preset, onMove, 
             <Progress run={run.state} onCancel={run.cancel} onBack={() => go(2)}
               onRetry={() => last.current && start(last.current)} />
           )}
-          {step === 4 && run.state.result && <Success run={run.state} onNew={() => go(0)} onContinue={onContinue} />}
+          {step === 4 && run.state.result && <Success run={run.state} onNew={() => go(0)} onContinue={onContinue && (() => onContinue(true))} />}
         </motion.div>
       </AnimatePresence>
     </div>
