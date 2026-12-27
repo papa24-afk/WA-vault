@@ -15,7 +15,7 @@ import { cx, fmtBytes, fmtDate, n } from "../lib/format";
 export const DEMO: Archive[] = [
   { dir: "", index: "", folder: "2026-12-03_101500_Galaxy-S23", platform: "android", createdAt: "2026-12-03T10:15:00", engine: "builtin",
     device: { name: "Samsung Galaxy S23" }, stats: { chats: 184, messages: 96231 }, media: { files: 12408, bytes: 8.4e9 }, restorable: true,
-    movable: true, plainDb: true },
+    movable: true, plainDb: true, contacts: { file: "Contacts.vcf", count: 212, from: "backup" } },
   { dir: "", index: "", folder: "2026-11-20_183000_Kwames-iPhone", platform: "ios", createdAt: "2026-11-20T18:30:00", engine: "builtin",
     device: { name: "Kwame's iPhone" }, stats: { chats: 92, messages: 41870 }, media: { files: 5310, bytes: 3.1e9 }, restorable: true,
     iphoneChats: true, plainDb: true },

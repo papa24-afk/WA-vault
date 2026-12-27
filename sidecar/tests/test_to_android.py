@@ -22,7 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(HERE), str(HERE / ".deps")]
 import sidecar  # noqa: E402
-from wavault import crypt, exporter, iphone, protocol, testdata as td  # noqa: E402
+from wavault import crypt, exporter, iphone, protocol, testdata as td, vcard  # noqa: E402
 
 PASS, FAIL = [], []
 
@@ -236,6 +236,19 @@ rd = exporter.AndroidReader(dec)
 check("WA-Vault's own reader sees all chats", len(rd.chats()) == 4)
 rd.conn.close()
 check("viewer built", (job / "index.html").is_file() and man["stats"]["messages"] == afacts["messages"] + ifacts["messages"])
+
+# The iPhone's names, for the Android phone's Contacts (WhatsApp on Android shows names only from there).
+vcf = job / sidecar.CONTACTS_FILES["iPhone"]
+cards = vcard.parse_vcards(vcf.read_text(encoding="utf-8")) if vcf.is_file() else []
+check("contacts file: the iPhone's names with numbers (Esi has no number, so she's left out)",
+      cards == [("Ama Mensah", ["+233200000001"]), ("Kofi", ["+233200000002"])], cards)
+check("contacts file is vCard 3.0 with CRLF", vcf.read_bytes().startswith(b"BEGIN:VCARD\r\nVERSION:3.0\r\n"))
+check("manifest and done event name the contacts file",
+      man.get("contacts") == {"file": vcf.name, "count": 2, "from": "iPhone"} and man["transfer"].get("contacts") == 2
+      and done.get("contactsFile") == str(vcf) and st.get("contacts") == 2, (man.get("contacts"), done.get("contactsFile")))
+viewer = "".join(p.read_text(encoding="utf-8", errors="replace") for p in job.rglob("*")
+                 if p.suffix in (".html", ".js", ".json") and "WhatsApp" not in p.parts and p.name != "manifest.json")
+check("WA-Vault's viewer shows the iPhone's name for Ama (the Android backup only had 'Ama')", "Ama Mensah" in viewer)
 
 # ================================================================== 2. again: nothing new
 print("2) Second run on the new archive")

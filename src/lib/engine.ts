@@ -34,6 +34,8 @@ export interface TransferStats {
   skipped: Record<string, number>;
   /** "Only the iPhone chats": the Android backup's own chats that were left out. */
   chatsRemoved?: number; messagesRemoved?: number;
+  /** Contact names saved as a .vcf for the new phone's Contacts. */
+  contacts?: number;
 }
 export interface Archive {
   dir: string; index: string; folder: string; platform?: Platform; createdAt?: string; engine?: string;
@@ -50,7 +52,11 @@ export interface Archive {
   transfer?: TransferStats & { fromDevice?: string; restored?: boolean; direction?: "toAndroid"; onlyIphone?: boolean };
   /** iPhone archive whose chats can be added to an Android archive. */
   iphoneChats?: boolean;
+  /** Contact names saved next to the archive as a .vcf, for the new phone's Contacts app (WhatsApp shows names
+   *  only from there). from: the phone whose names they are; "backup" = this Android phone's own contacts. */
+  contacts?: ArchiveContacts;
 }
+export interface ArchiveContacts { file: string; count: number; from?: "iPhone" | "Android" | "backup"; path?: string }
 /** A connected iPhone, as Apple's driver reports it. state "ready" = usable; otherwise `message` says what to do. */
 export interface IphoneInfo {
   udid: string; connection: string; state: "ready" | "trust" | "locked" | "missing" | "service" | string; message?: string;
@@ -96,6 +102,8 @@ export interface BackupOptions {
 
 export interface RestoreOptions {
   jobDir: string; serial?: string | null; includeMedia: boolean;
+  /** Android: copy the archive's contact names (.vcf) to the phone's Download folder. Default on. */
+  includeContacts?: boolean;
   /** iPhone archive: restore the connected iPhone directly (otherwise copy the backup for Apple Devices). */
   toIphone?: boolean; udid?: string | null;
   /** The saved iPhone backup's password, if it's encrypted. Sent over stdin. */
@@ -362,7 +370,8 @@ async function demoTransfer(dispatch: (e: Ev) => void) {
     jobDir: "C:/Users/you/Documents/WA-Vault Backups/2026-12-26_101500_Kwames-iPhone-from-android",
     index: "C:/Users/you/Documents/WA-Vault Backups/2026-12-26_101500_Kwames-iPhone-from-android/index.html",
     safetyDir: "C:/Users/you/Documents/WA-Vault Backups/2026-12-26_101500_Kwames-iPhone-from-android/iPhoneBackup-original/00008101-XXXX",
-    stats: { chatsNew: 141, chatsMerged: 43, messages: 95102, duplicates: 1129, mediaFiles: 12011, mediaMissing: 397,
+    contactsFile: "C:/Users/you/Documents/WA-Vault Backups/2026-12-26_101500_Kwames-iPhone-from-android/Contacts from Android.vcf",
+    stats: { chatsNew: 141, chatsMerged: 43, messages: 95102, duplicates: 1129, mediaFiles: 12011, mediaMissing: 397, contacts: 164,
       skipped: { "system notices": 3204, "view-once media": 12 }, mediaBytes: 8.1e9, seconds: 2710 } });
 }
 
@@ -399,10 +408,11 @@ async function demoToAndroid(dispatch: (e: Ev) => void, only = false) {
   const dir = `C:/Users/you/Documents/WA-Vault Backups/2026-12-26_101500_Samsung-Galaxy-S23-${only ? "iphone-chats" : "from-iphone"}`;
   dispatch({ type: "done", transfer: true, direction: "toAndroid", platform: "android", iphone: "Kwame's iPhone",
     android: "Samsung Galaxy S23", jobDir: dir, index: `${dir}/index.html`, onlyIphone: only,
+    contactsFile: `${dir}/Contacts from iPhone.vcf`,
     stats: only
       ? { chatsNew: 89, chatsMerged: 0, messages: 41870, duplicates: 0, mediaFiles: 5122, mediaMissing: 188, chatsRemoved: 184,
-        messagesRemoved: 96231, skipped: { "system notices": 1904 }, mediaBytes: 3.0e9, seconds: 1380 }
-      : { chatsNew: 38, chatsMerged: 51, messages: 41870, duplicates: 2213, mediaFiles: 5122, mediaMissing: 188,
+        messagesRemoved: 96231, contacts: 87, skipped: { "system notices": 1904 }, mediaBytes: 3.0e9, seconds: 1380 }
+      : { chatsNew: 38, chatsMerged: 51, messages: 41870, duplicates: 2213, mediaFiles: 5122, mediaMissing: 188, contacts: 87,
         skipped: { "system notices": 1904 }, mediaBytes: 3.0e9, seconds: 1460 } });
 }
 
@@ -414,7 +424,7 @@ export function useRestoreRun() {
     locked: state.running && state.stages.some((x) => x.id === "restore" && x.status === "active"),
     start: async (opts: RestoreOptions, platform: Platform) => {
       dispatch({ type: "reset" });
-      if (!isTauri) return demoRestore(dispatch, platform, !!opts.toIphone);
+      if (!isTauri) return demoRestore(dispatch, platform, !!opts.toIphone, opts.includeContacts !== false);
       try { await api.restore(opts); } catch (e) { dispatch({ type: "error", message: String(e) }); }
     },
     cancel: async () => {
@@ -424,7 +434,7 @@ export function useRestoreRun() {
   };
 }
 
-async function demoRestore(dispatch: (e: Ev) => void, platform: Platform, direct = false) {
+async function demoRestore(dispatch: (e: Ev) => void, platform: Platform, direct = false, contacts = true) {
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const stages = direct
     ? [{ id: "check", label: "Checking the iPhone" }, { id: "prepare", label: "Preparing the saved backup" }, { id: "restore", label: "Restoring the iPhone" }]
@@ -442,5 +452,7 @@ async function demoRestore(dispatch: (e: Ev) => void, platform: Platform, direct
     return;
   }
   dispatch({ type: "done", restore: true, platform, target: "/sdcard/Android/media/com.whatsapp/WhatsApp/accounts/1001",
+    contacts: platform === "android" && contacts
+      ? { file: "Contacts from iPhone.vcf", count: 87, from: "iPhone", remote: "/sdcard/Download/Contacts from iPhone.vcf" } : null,
     safetyDir: "C:/Users/you/Documents/WA-Vault Backups/demo/phone-before-restore-20261203", stats: { mediaFiles: 375, mediaBytes: 1.9e8, seconds: 41 } });
 }

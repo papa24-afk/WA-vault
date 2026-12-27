@@ -228,7 +228,10 @@ export default function ToAndroid({ archive, fromIos, outDir, onBack, onRestore,
             </div>
             <Group title="Now put it on the Android phone">
               <Step n={1} title={`Clear ${app}'s data`}>Settings → Apps → {app} → Storage → Clear data. Don't open it yet.</Step>
-              <Step n={2} title="Restore this archive">Press <b>Restore to Android phone</b> below.</Step>
+              <Step n={2} title="Restore this archive">
+                Press <b>Restore to Android phone</b> below.
+                {!!st?.contacts && <> It also copies {n(st.contacts)} contact names from the iPhone, and shows how to add them so {app} shows names.</>}
+              </Step>
               <Step n={3} title={`Open ${app} and tap Restore`}>Verify your number, then enter the same 64-digit key.</Step>
             </Group>
             {notes.length > 0 && <p className="px-1 text-[12px] text-fg-3">Messages: {notes.join(" · ")}.</p>}

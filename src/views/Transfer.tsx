@@ -8,7 +8,7 @@ import { Badge, Button, Callout, Group, More, PasswordField, Row, Switch } from 
 import KeyInput from "../components/KeyInput";
 import { IphoneCard, useIphoneFinder } from "../components/IphoneFinder";
 import { LogConsole } from "./backup/Progress";
-import { StageList, Step } from "./Restore";
+import { IphoneContactsNote, StageList, Step } from "./Restore";
 import { api, isTauri, useTransferRun, type Archive } from "../lib/engine";
 import { cleanKey, fmtDate, fmtDuration, n } from "../lib/format";
 
@@ -139,6 +139,9 @@ export default function Transfer({ archive, outDir, onBack, backLabel = "Archive
               <Step n={3} title="Turn Find My back on">Settings → your name → Find My.</Step>
             </Group>
             {notes.length > 0 && <p className="px-1 text-[12px] text-fg-3">Messages: {notes.join(" · ")}.</p>}
+            {s.result.contactsFile && !!st?.contacts && (
+              <IphoneContactsNote contacts={{ file: String(s.result.contactsFile).split(/[\\/]/).pop()!, count: st.contacts, path: s.result.contactsFile }} />
+            )}
             <div className="flex items-center gap-3 rounded-xl bg-white/[0.025] px-4 py-3 shadow-[inset_0_0_0_1px_var(--color-line)]">
               <MonitorSmartphone className="size-4 shrink-0 text-accent" />
               <div className="min-w-0 flex-1 text-[12.5px] text-fg-2">

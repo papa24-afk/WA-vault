@@ -20,7 +20,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(HERE), str(HERE / ".deps")]
 import sidecar  # noqa: E402
-from wavault import backup_edit, crypt, iphone, protocol, testdata as td, transfer  # noqa: E402
+from wavault import backup_edit, crypt, iphone, protocol, testdata as td, transfer, vcard  # noqa: E402
 
 PASS, FAIL = [], []
 
@@ -168,6 +168,15 @@ check("saved as a restorable iPhone archive", man["platform"] == "ios" and (job 
       and (job / "index.html").is_file())
 html = (job / "index.html").read_text(encoding="utf-8")
 check("archive shows merged chats", "Family 🏠" in html and "Ama" in html)
+
+# The Android side's names, for the iPhone's Contacts (WhatsApp on the iPhone shows names from there).
+vcf = job / sidecar.CONTACTS_FILES["Android"]
+cards = vcard.parse_vcards(vcf.read_text(encoding="utf-8")) if vcf.is_file() else []
+check("contacts file: Ama and Kofi with their phone numbers (LIDs mapped)",
+      cards == [("Ama Mensah", ["+233200000001"]), ("Kofi", ["+233200000002"])], cards)
+check("manifest and done event name the contacts file",
+      man.get("contacts") == {"file": vcf.name, "count": 2, "from": "Android"} and st.get("contacts") == 2
+      and done.get("contactsFile") == str(vcf), (man.get("contacts"), done.get("contactsFile")))
 
 # WA-Vault's own iPhone import can open the merged backup too.
 rc, ev2, err = run(sidecar.cmd_backup, argparse.Namespace(

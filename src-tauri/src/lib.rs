@@ -284,6 +284,8 @@ struct RestoreOptions {
     job_dir: String,
     serial: Option<String>,
     include_media: bool,
+    /// Android: copy the archive's contact names (.vcf) to the phone's Download folder (default on).
+    include_contacts: Option<bool>,
     /// iPhone archive: restore the connected iPhone directly (otherwise the backup is copied for Apple Devices).
     to_iphone: Option<bool>,
     udid: Option<String>,
@@ -305,6 +307,9 @@ async fn start_restore(app: AppHandle, state: State<'_, Engine>, opts: RestoreOp
     }
     if !opts.include_media {
         args.push("--no-media".into());
+    }
+    if opts.include_contacts == Some(false) {
+        args.push("--no-contacts".into());
     }
     let mut stdin = None;
     if opts.to_iphone.unwrap_or(false) {
@@ -488,6 +493,16 @@ fn list_archives(out_dir: String) -> Vec<Value> {
             // iPhone archives the chats can be taken from for "Add iPhone chats" on an Android archive.
             m["iphoneChats"] = json!(ios && (plain_db || restorable));
             m["restorable"] = json!(restorable);
+            // Contact names saved next to the archive (.vcf), for the new phone's Contacts: only if still there.
+            let contacts = m["contacts"]["file"].as_str().map(|f| dir.join(f)).filter(|p| p.is_file());
+            match contacts {
+                Some(p) => m["contacts"]["path"] = json!(p.to_string_lossy()),
+                None => {
+                    if let Some(o) = m.as_object_mut() {
+                        o.remove("contacts");
+                    }
+                }
+            }
             m["dir"] = json!(dir.to_string_lossy());
             m["index"] = json!(index.to_string_lossy());
             m["folder"] = json!(entry.file_name().to_string_lossy());

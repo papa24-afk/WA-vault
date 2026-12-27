@@ -164,3 +164,46 @@ def load_vcf(path: Optional[Path | str], country_code: str = "") -> Optional[Pho
     if not p.is_file():
         raise VcardError(f"Contacts file not found: {p}")
     return PhoneBook(parse_vcards(read_text(p)), country_code)
+
+
+# ---------------------------------------------------------------------- writing
+# WhatsApp shows names only from the phone's own Contacts app, and moving chats doesn't move an address
+# book. So a move saves the names the old phone showed as a .vcf for the new phone to import.
+def card_digits(jid: Optional[str]) -> Optional[str]:
+    """The number of a phone-number WhatsApp ID ('233241234567@s.whatsapp.net'); None for groups, LIDs, etc."""
+    if not jid:
+        return None
+    user, _, server = jid.partition("@")
+    if server not in ("", "s.whatsapp.net", "c.us"):
+        return None
+    user = user.split(":")[0]  # a device suffix ("…:12@s.whatsapp.net")
+    return user if user.isdigit() and len(user) >= MIN_DIGITS else None
+
+
+def contact_cards(pairs: Iterable[tuple[Optional[str], Optional[str]]]) -> list[tuple[str, str]]:
+    """[(name, digits)] from (phone-number jid, name) pairs: one card per number (first name wins), sorted by
+    name. Names that are only a number, and IDs without a phone number (LIDs, groups), are left out."""
+    found: dict[str, str] = {}
+    for jid, name in pairs:
+        name = re.sub(r"\s+", " ", (name or "").strip().lstrip("~").strip())
+        digits = card_digits(jid)
+        if digits and name and not re.fullmatch(r"[\d\s+\-().]+", name):
+            found.setdefault(digits, name)
+    return sorted(((n, d) for d, n in found.items()), key=lambda c: (c[0].casefold(), c[1]))
+
+
+def write_vcards(cards: Iterable[tuple[str, str]]) -> str:
+    """vCard 3.0 text (CRLF, UTF-8), one card per (name, digits); Android and iPhone Contacts import it."""
+    esc = lambda v: v.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,")  # noqa: E731
+    lines: list[str] = []
+    for name, digits in cards:
+        lines += ["BEGIN:VCARD", "VERSION:3.0", f"FN:{esc(name)}", f"N:;{esc(name)};;;", f"TEL;TYPE=CELL:+{digits}", "END:VCARD"]
+    return "\r\n".join(lines) + ("\r\n" if lines else "")
+
+
+def save_vcards(path: Path, cards: list[tuple[str, str]]) -> None:
+    path.write_bytes(write_vcards(cards).encode("utf-8"))
+
+
+def book_from_cards(cards: Iterable[tuple[str, str]]) -> PhoneBook:
+    return PhoneBook([(name, ["+" + digits]) for name, digits in cards])

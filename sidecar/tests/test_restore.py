@@ -12,6 +12,7 @@ import io
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import time
@@ -21,7 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(HERE), str(HERE / ".deps")]
 import sidecar  # noqa: E402
-from wavault import protocol  # noqa: E402
+from wavault import protocol, testdata as td, vcard  # noqa: E402
 
 PASS, FAIL = [], []
 
@@ -155,8 +156,11 @@ job = Path(tempfile.mkdtemp(prefix="wv-job-"))
 (job / "WhatsApp/Backups/wa.db.crypt15").write_bytes(b"CONTACTS")
 (job / "WhatsApp/Backups/Stickers/s.webp.crypt15").write_bytes(b"STICKER")
 (job / "WhatsApp/Media/WhatsApp Images/IMG-1.jpg").write_bytes(b"JPEG" * 50)
+VCF = sidecar.CONTACTS_FILES["iPhone"]
+(job / VCF).write_bytes(b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ama\r\nTEL;TYPE=CELL:+233200000001\r\nEND:VCARD\r\n")
 (job / "manifest.json").write_text(json.dumps({"platform": "android", "device": {
-    "variant": "whatsapp", "remoteRoot": "/sdcard/Android/media/com.whatsapp/WhatsApp/accounts/1001"}}))
+    "variant": "whatsapp", "remoteRoot": "/sdcard/Android/media/com.whatsapp/WhatsApp/accounts/1001"},
+    "contacts": {"file": VCF, "count": 1, "from": "iPhone"}}))
 
 fake = FakePhone(phone)
 real_adb, real_find = sidecar.Adb, sidecar.adbmod.find_adb
@@ -185,6 +189,24 @@ check("Backups folder (contacts, stickers) restored",
 check("media restored into accounts/1001/Media",
       (acct / "Media/WhatsApp Images/IMG-1.jpg").read_bytes() == b"JPEG" * 50)
 check("restored backup marked as newest on the phone", any(c.startswith("touch") for c in fake.log))
+check("the iPhone's contact names copied to the phone's Download folder",
+      (phone / "sdcard/Download" / VCF).read_bytes() == (job / VCF).read_bytes())
+check("done event says where the contacts file is", d and d.get("contacts") == {
+    "file": VCF, "count": 1, "from": "iPhone", "remote": f"/sdcard/Download/{VCF}"}, str(d and d.get("contacts")))
+
+# --no-contacts leaves the Download folder alone
+phone3 = Path(tempfile.mkdtemp(prefix="wv-phone3-"))
+fake3 = FakePhone(phone3)
+sidecar.Adb = lambda path, serial=None: fake3
+sidecar.adbmod.find_adb = lambda explicit=None: "fake-adb"
+try:
+    rc3, ev3 = run(sidecar.cmd_restore, argparse.Namespace(job=str(job), adb=None, serial=None, variant=None, media=False,
+                                                           contacts=False))
+finally:
+    sidecar.Adb, sidecar.adbmod.find_adb = real_adb, real_find
+d3 = next((e for e in ev3 if e["type"] == "done"), None)
+check("--no-contacts: restored without copying the contacts file",
+      rc3 == 0 and d3 and d3.get("contacts") is None and not (phone3 / "sdcard/Download").exists())
 
 # Refuses cleanly when WhatsApp isn't installed
 fake2 = FakePhone(Path(tempfile.mkdtemp(prefix="wv-phone2-")))
@@ -200,6 +222,35 @@ try:
 finally:
     sidecar.Adb, sidecar.adbmod.find_adb = real_adb, real_find
 check("refuses with a clear message if WhatsApp isn't installed", bool(rc2) and "isn't installed" in rc2, str(rc2))
+
+# ------------------------------------------------------------------ 4. Android -> Android: the phone's own names
+print("4) An Android backup keeps the phone's saved contact names for a restore onto another phone")
+tmp4 = Path(tempfile.mkdtemp(prefix="wv-bk-"))
+plain4 = tmp4 / "msgstore.db"
+td.android_msgstore_226(plain4)
+wadb = tmp4 / "wa.db"
+con = sqlite3.connect(wadb)
+con.execute("CREATE TABLE wa_contacts(jid TEXT, is_whatsapp_user INTEGER, display_name TEXT, given_name TEXT, wa_name TEXT)")
+con.executemany("INSERT INTO wa_contacts VALUES (?,1,?,?,?)", [
+    (td.AMA_PHONE, "Ama Mensah", "Ama", "Ama!"),            # saved name wins over her profile name
+    (td.KOFI_LID, None, "Kofi", "Kofi B"),                   # stored by LID: the backup's jid_map gives the number
+    ("233200000005@s.whatsapp.net", None, None, "Profile"),  # not in the phone's contacts: left out
+    (td.GROUP, "Family", None, None)])                       # a group, not a person
+con.commit()
+con.close()
+job4 = tmp4 / "job"
+job4.mkdir()
+a4 = argparse.Namespace(platform="android", engine="builtin", _book=None)
+rc4, ev4 = run(lambda _: sidecar.finish(a4, job4, plain4, None, {"files": 0, "bytes": 0}, {"name": "Test"},
+                                        sidecar.Pipeline(sidecar.ANDROID_STAGES, ["export"]), time.time(),
+                                        source="test", hashes={}, delete_plain=False, contacts=wadb), None)
+vcf4 = job4 / sidecar.CONTACTS_FILES["backup"]
+cards4 = vcard.parse_vcards(vcf4.read_text(encoding="utf-8")) if vcf4.is_file() else []
+check("Contacts.vcf: the phone's saved names with numbers",
+      rc4 == 0 and cards4 == [("Ama Mensah", ["+233200000001"]), ("Kofi", ["+233200000002"])], str(cards4))
+man4 = json.loads((job4 / "manifest.json").read_text(encoding="utf-8"))
+check("manifest marks them as this backup's own contacts",
+      man4.get("contacts") == {"file": vcf4.name, "count": 2, "from": "backup"}, str(man4.get("contacts")))
 
 print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
 sys.exit(1 if FAIL else 0)

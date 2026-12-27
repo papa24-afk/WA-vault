@@ -2,13 +2,13 @@ import { useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ChevronLeft, Smartphone, Usb, RefreshCw, KeyRound, Phone, ShieldCheck, Check, Square, AlertTriangle,
-  XCircle, RotateCcw, FolderOpen, Download, Link2, Minus, ArrowRight, Wifi,
+  XCircle, RotateCcw, FolderOpen, Download, Link2, Minus, ArrowRight, Wifi, Users,
 } from "lucide-react";
 import { Badge, Button, Callout, Group, More, PasswordField, Row, Segmented, Spinner, Switch } from "../components/ui";
 import WirelessConnect from "../components/WirelessConnect";
 import { IphoneCard, useIphoneFinder } from "../components/IphoneFinder";
 import { LogConsole } from "./backup/Progress";
-import { api, isTauri, pickDevice, useRestoreRun, type AndroidDevice, type Archive } from "../lib/engine";
+import { api, isTauri, pickDevice, useRestoreRun, type AndroidDevice, type Archive, type ArchiveContacts } from "../lib/engine";
 import { cx, fmtBytes, fmtDate, fmtDuration } from "../lib/format";
 
 type Conn = "idle" | "scanning" | "none" | "unauthorized" | "ready" | "error";
@@ -69,8 +69,36 @@ export function StageList({ stages }: { stages: ReturnType<typeof useRestoreRun>
   );
 }
 
+/** WhatsApp shows names only from the phone's Contacts app. An iPhone can't be sent files over the cable, so
+ *  this says how to add the saved .vcf there. */
+export function IphoneContactsNote({ contacts }: { contacts: Pick<ArchiveContacts, "file" | "count" | "path"> }) {
+  const [err, setErr] = useState("");
+  const show = async () => {
+    setErr("");
+    if (!isTauri || !contacts.path) return;
+    try { await api.reveal(contacts.path); } catch (e) { setErr(String(e)); }
+  };
+  return (
+    <div className="flex items-start gap-3 rounded-xl bg-white/[0.025] px-4 py-3.5 shadow-[inset_0_0_0_1px_var(--color-line)]">
+      <Users className="mt-0.5 size-4 shrink-0 text-accent" />
+      <div className="min-w-0 flex-1 text-[12.5px] leading-relaxed text-fg-3">
+        <div className="font-medium text-fg">Add the names from the Android phone</div>
+        WhatsApp on the iPhone shows names from Contacts. <b className="text-fg-2">{contacts.file}</b> ({contacts.count.toLocaleString()} names)
+        is saved with this archive: email it to yourself and open it on the iPhone (<b className="text-fg-2">Add All Contacts</b>),
+        or import it at icloud.com/contacts.
+        {err && <div className="mt-1 text-[#ff8c89]">{err}</div>}
+      </div>
+      {contacts.path && <Button size="sm" variant="ghost" icon={FolderOpen} onClick={show}>Show</Button>}
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------------ view */
-export default function Restore({ archive, onBack, backLabel = "Archives" }: { archive: Archive; onBack: () => void; backLabel?: string }) {
+export default function Restore({ archive, onBack, backLabel = "Archives", contactsOn }: {
+  archive: Archive; onBack: () => void; backLabel?: string;
+  /** Start with "Copy contact names" on (or off); by default on unless they're the backup's own contacts. */
+  contactsOn?: boolean;
+}) {
   const ios = archive.platform === "ios";
   const run = useRestoreRun();
   const [conn, setConn] = useState<Conn>("idle");
@@ -79,6 +107,10 @@ export default function Restore({ archive, onBack, backLabel = "Archives" }: { a
   const [connErr, setConnErr] = useState("");
   const [agree, setAgree] = useState(false);
   const [media, setMedia] = useState(true);
+  // The old phone's names, for this phone's Contacts. A backup's own contacts usually come back with the
+  // Google account, so those are off unless asked for.
+  const saved = archive.contacts;
+  const [addContacts, setAddContacts] = useState(!!saved && (contactsOn ?? saved.from !== "backup"));
   const [err, setErr] = useState("");
   const s = run.state;
   const started = s.running || !!s.result || !!s.error || s.cancelled;
@@ -119,7 +151,7 @@ export default function Restore({ archive, onBack, backLabel = "Archives" }: { a
     setMode(m);
     const direct = ios && m === "direct";
     run.start({
-      jobDir: archive.dir, serial: device?.serial ?? null, includeMedia: media,
+      jobDir: archive.dir, serial: device?.serial ?? null, includeMedia: media, includeContacts: addContacts,
       ...(direct ? { toIphone: true, udid: phone?.udid ?? null, password: encrypted === false ? "" : password } : {}),
     }, ios ? "ios" : "android");
   };
@@ -221,6 +253,14 @@ export default function Restore({ archive, onBack, backLabel = "Archives" }: { a
                   <Row icon={Download} tint="linear-gradient(180deg,#a578f7,#7a48e0)" title="Include photos, videos & voice notes">
                     <Switch checked={media} onChange={setMedia} label="Copy media" />
                   </Row>
+                  {saved && (
+                    <Row icon={Users} tint="linear-gradient(180deg,#5ee39a,#15994f)" title="Copy contact names to the phone"
+                      detail={saved.from === "backup"
+                        ? `${saved.count.toLocaleString()} names saved from the old phone. Not needed if your Google account brings your contacts back.`
+                        : `${saved.count.toLocaleString()} names from the ${saved.from === "iPhone" ? "iPhone" : "old phone"}, so WhatsApp shows names, not numbers. You add them in Contacts.`}>
+                      <Switch checked={addContacts} onChange={setAddContacts} label="Copy contact names" />
+                    </Row>
+                  )}
                 </Group>
               </>
             )}
@@ -275,14 +315,25 @@ export default function Restore({ archive, onBack, backLabel = "Archives" }: { a
                   <Step n={2} title="General → Restore Backup">Pick <b>{name}</b>, dated {fmtDate(archive.createdAt)}.</Step>
                   <Step n={3} title="Enter the backup password if asked">Keep the iPhone connected until it restarts.</Step>
                 </>
-              ) : (
-                <>
-                  <Step n={1} title="Open WhatsApp and verify your number">Allow access to files if asked.</Step>
-                  <Step n={2} title="Tap Restore when it finds the backup" />
-                  <Step n={3} title="Enter your 64-digit key"><span className="inline-flex items-center gap-1"><KeyRound className="size-3.5" />Then let it finish.</span></Step>
-                </>
-              )}
+              ) : (() => {
+                const c = s.result.contacts as { file: string; count: number } | null | undefined;
+                const k = c ? 1 : 0;
+                return (
+                  <>
+                    {c && (
+                      <Step n={1} title="Add the contact names first">
+                        Open <b>My Files</b> (or <b>Files</b>) → <b>Download</b>, tap <b>{c.file}</b> and open it with <b>Contacts</b> to
+                        import {c.count.toLocaleString()} names. WhatsApp then shows names instead of numbers.
+                      </Step>
+                    )}
+                    <Step n={1 + k} title="Open WhatsApp and verify your number">Allow access to {c ? "contacts and files" : "files"} if asked.</Step>
+                    <Step n={2 + k} title="Tap Restore when it finds the backup" />
+                    <Step n={3 + k} title="Enter your 64-digit key"><span className="inline-flex items-center gap-1"><KeyRound className="size-3.5" />Then let it finish.</span></Step>
+                  </>
+                );
+              })()}
             </Group>
+            {ios && saved && saved.from !== "backup" && <IphoneContactsNote contacts={saved} />}
             {!ios && (
               <Callout tone="info" icon={Phone}>
                 Offered <b>Google Drive</b> instead? Tap <b>Skip</b> to use the backup WA-Vault just copied.

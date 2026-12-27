@@ -285,6 +285,38 @@ def load_contacts(path: Optional[Path]) -> dict[str, str]:
         return {}
 
 
+def address_book(path: Optional[Path]) -> dict[str, str]:
+    """jid -> the name saved in the phone's Contacts (wa.db display/given name; not people's own profile names)."""
+    if not path or not Path(path).is_file():
+        return {}
+    try:
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            cols = {r[1] for r in con.execute("PRAGMA table_info('wa_contacts')")}
+            pick = [c for c in ("display_name", "given_name") if c in cols]
+            if "jid" not in cols or not pick:
+                return {}
+            return {row[0]: next(v for v in row[1:] if v) for row in con.execute(f"SELECT jid, {', '.join(pick)} FROM wa_contacts")
+                    if row[0] and any(row[1:])}
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {}
+
+
+def lid_map(db_path: Path) -> dict[str, str]:
+    """LID -> phone-number jid from a WhatsApp 2.26+ msgstore.db (empty for older layouts)."""
+    try:
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        try:
+            return dict(con.execute("SELECT l.raw_string, p.raw_string FROM jid_map m JOIN jid l ON l._id=m.lid_row_id "
+                                    "JOIN jid p ON p._id=m.jid_row_id"))
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {}
+
+
 def open_reader(db_path: Path, contacts: Optional[Path] = None, book=None):
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}

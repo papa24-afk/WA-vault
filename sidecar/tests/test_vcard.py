@@ -126,9 +126,36 @@ def test_archive():
         check("missing file gives a clear error", "not found" in str(e))
 
 
+def test_write():
+    # names for the new phone's Contacts
+    print("writing")
+    cards = vcard.contact_cards([
+        ("233241234567@s.whatsapp.net", "Ama, \"Mama\"; Mensah\\"),  # characters vCard must escape
+        ("233241234567@s.whatsapp.net", "Second name for the same number"),  # first name wins
+        ("447700900123:12@s.whatsapp.net", "~ Kofi  B "),  # device suffix, "~" profile marker, extra spaces
+        ("120363000@g.us", "A group"),  # not a person
+        ("111222333@lid", "No number"),  # LID without a number
+        ("233200000009@s.whatsapp.net", "+233 20 000 0009"),  # a name that's only the number
+        ("233200000010@s.whatsapp.net", None),
+        ("12345@s.whatsapp.net", "Too short"),
+    ])
+    check("contact_cards: one per number, sorted, cleaned", cards == [
+        ("Ama, \"Mama\"; Mensah\\", "233241234567"), ("Kofi B", "447700900123")], str(cards))
+    text = vcard.write_vcards(cards)
+    check("write_vcards: vCard 3.0, CRLF, escaped", text.startswith("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ama\\, \"Mama\"\\; Mensah\\\\\r\n")
+          and "\r\nTEL;TYPE=CELL:+447700900123\r\n" in text and text.endswith("END:VCARD\r\n") and "\n" not in text.replace("\r\n", ""))
+    check("round trip: our reader gets the same names and numbers back",
+          vcard.parse_vcards(text) == [("Ama, \"Mama\"; Mensah\\", ["+233241234567"]), ("Kofi B", ["+447700900123"])],
+          str(vcard.parse_vcards(text)))
+    book = vcard.book_from_cards(cards)
+    check("book_from_cards: looks names up by WhatsApp ID", book.lookup("447700900123@s.whatsapp.net") == "Kofi B")
+    check("no cards, empty file", vcard.write_vcards([]) == "")
+
+
 if __name__ == "__main__":
     test_parse()
     test_match()
     test_archive()
+    test_write()
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     sys.exit(1 if FAIL else 0)
