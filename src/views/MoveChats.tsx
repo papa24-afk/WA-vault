@@ -5,7 +5,7 @@ import ToAndroid from "./ToAndroid";
 import Transfer from "./Transfer";
 import Restore from "./Restore";
 import { DEMO } from "./Archives";
-import { Badge, Button, Callout, PageHeader, Spinner, stagger } from "../components/ui";
+import { Badge, Button, PageHeader, Spinner, stagger } from "../components/ui";
 import { api, isTauri, type Archive, type Platform } from "../lib/engine";
 import { cx, fmtBytes, fmtDate, n } from "../lib/format";
 
@@ -25,6 +25,15 @@ const DIRS: { id: MoveDir; title: string; blurb: string; steps: string[]; from: 
 ];
 
 const ageDays = (a?: Archive | null) => (a?.createdAt ? (Date.now() - new Date(a.createdAt).getTime()) / 864e5 : 0);
+
+/** A phone in the direction cards: the Apple logo, or a green Android phone. */
+function DeviceTile({ icon: Icon }: { icon: typeof Apple }) {
+  return (
+    <span className="grid size-11 place-items-center rounded-xl bg-white/[0.05] shadow-[inset_0_0_0_1px_var(--color-line)]">
+      <Icon className={cx("size-5", Icon === Apple ? "text-fg" : "text-android")} />
+    </span>
+  );
+}
 
 /** Which saved backup is chosen for each phone (archive folder names; "" = not chosen yet). */
 export type MovePicks = { android: string; ios: string };
@@ -137,34 +146,39 @@ export default function MoveChats({ outDir, dir, onDir, onBackup, picks, onPick 
       {!dir ? (
         <motion.div key="pick" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
           <PageHeader title="Move chats to a new phone" subtitle="Pick the direction. WA-Vault walks you through it." />
-          <div className="mb-5">
-            <Callout tone="info" icon={ShieldCheck}>
-              <b>Both phones are backed up first.</b> Nothing on either phone changes until the last step.
-            </Callout>
-          </div>
-          <div className="grid grid-cols-2 gap-5">
-            {DIRS.map((d, i) => (
-              <motion.button key={d.id} {...stagger(i, 0.06)} onClick={() => onDir(d.id)}
-                className="surface group flex flex-col rounded-2xl p-6 text-left transition-colors hover:bg-white/[0.03] cursor-pointer">
-                <div className="flex items-center gap-2 text-fg-2">
-                  <d.from className="size-5" /><ArrowRight className="size-4 text-fg-4" /><d.to className="size-5" />
-                </div>
-                <div className="mt-4 flex items-center justify-between">
-                  <h2 className="text-[19px] font-semibold tracking-[-0.015em]">{d.title}</h2>
-                  <span className="grid size-8 place-items-center rounded-full bg-white/[0.06] text-fg-2 transition-all group-hover:bg-fg group-hover:text-canvas">
-                    <ArrowRight className="size-4" strokeWidth={2.2} />
-                  </span>
-                </div>
-                <p className="mt-1 text-[13px] leading-relaxed text-fg-2">{d.blurb}</p>
-                <ol className="mt-4 space-y-1.5">
-                  {d.steps.map((s, k) => (
-                    <li key={s} className="flex items-center gap-2.5 text-[12.5px] text-fg-3">
-                      <span className="grid size-5 shrink-0 place-items-center rounded-full bg-white/[0.06] text-[10.5px] font-semibold text-fg-2">{k + 1}</span>{s}
-                    </li>
-                  ))}
-                </ol>
-              </motion.button>
-            ))}
+          <div className="max-w-[860px]">
+            <div className="grid grid-cols-2 gap-4">
+              {DIRS.map((d, i) => (
+                <motion.button key={d.id} {...stagger(i, 0.06)} onClick={() => onDir(d.id)}
+                  className="surface group flex flex-col overflow-hidden rounded-2xl text-left transition-colors hover:bg-white/[0.025] cursor-pointer">
+                  <div className="px-6 pt-6 pb-5">
+                    <div className="flex items-center gap-2.5">
+                      <DeviceTile icon={d.from} />
+                      <ArrowRight className="size-4 text-fg-4 transition-transform group-hover:translate-x-0.5" />
+                      <DeviceTile icon={d.to} />
+                    </div>
+                    <h2 className="mt-5 text-[18px] font-semibold tracking-[-0.015em]">{d.title}</h2>
+                    <p className="mt-1 text-[13px] leading-relaxed text-pretty text-fg-3">{d.blurb}</p>
+                  </div>
+                  <ol className="flex-1 space-y-2.5 border-t border-line px-6 py-5">
+                    {d.steps.map((s, k) => (
+                      <li key={s} className="flex items-center gap-3 text-[13px] text-fg-2">
+                        <span className="grid size-[22px] shrink-0 place-items-center rounded-full bg-white/[0.06] text-[11px] font-semibold tabular-nums text-fg-2">{k + 1}</span>{s}
+                      </li>
+                    ))}
+                  </ol>
+                  <div className="flex items-center justify-end border-t border-line px-6 py-3.5">
+                    <span className="flex items-center gap-1.5 text-[13px] font-medium text-fg-2 transition-colors group-hover:text-accent">
+                      Start<ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
+                    </span>
+                  </div>
+                </motion.button>
+              ))}
+            </div>
+            <div className="mt-4 flex items-center gap-2 px-1 text-[12.5px] text-fg-3">
+              <ShieldCheck className="size-4 shrink-0 text-accent" />
+              <span><span className="font-medium text-fg-2">Both phones are backed up first.</span> Nothing on either phone changes until the last step.</span>
+            </div>
           </div>
         </motion.div>
       ) : (
