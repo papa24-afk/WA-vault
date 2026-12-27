@@ -137,7 +137,7 @@ Each backup step asks which backup to use: one of the saved archives (newest fir
 
 ### Move to iPhone
 
-**Archives → Move to iPhone** on an Android archive (or **Move chats → Android → iPhone**). Needs Apple's iPhone driver (see below), WhatsApp set up on the iPhone with the same number, Find My turned off, and the iPhone backup password if it encrypts its backups.
+**Move chats → Android → iPhone**, or **Archives → ⋯ → Move to iPhone** on an Android archive. Needs Apple's iPhone driver (see below), WhatsApp set up on the iPhone with the same number, Find My turned off, and the iPhone backup password if it encrypts its backups.
 
 - The iPhone is backed up first, and an untouched copy of that backup is kept in `iPhoneBackup-original/`. Nothing on the iPhone changes until the final restore step.
 - Chats are matched by WhatsApp ID (phone number or LID) and messages already on the iPhone are skipped, so running it twice doesn't duplicate anything.
@@ -157,7 +157,7 @@ A connected iPhone is reached through Apple's device service (`127.0.0.1:27015`)
 
 ### iPhone chats → Android (no WhatsApp downgrade)
 
-**Archives → Move to Android** on an iPhone archive (then pick the Android archive), **Add iPhone chats** on an Android archive, or **Move chats → iPhone → Android**. The Android archive needs its `msgstore.db.crypt15` (made with the 64-digit key; WhatsApp on that phone can be freshly set up with no chats). The chats come from a connected iPhone (backed up first, through Apple's iPhone driver) or from an iPhone archive.
+**Move chats → iPhone → Android**, or in Archives **⋯ → Move to Android** on an iPhone archive (then pick the Android archive) or **⋯ → Add iPhone chats** on an Android archive. The Android archive needs its `msgstore.db.crypt15` (made with the 64-digit key; WhatsApp on that phone can be freshly set up with no chats). The chats come from a connected iPhone (backed up first, through Apple's iPhone driver) or from an iPhone archive.
 
 - The Android archive's own backup is decrypted, the iPhone chats are added to that same database (same WhatsApp version, so no schema change), and it's encrypted again with the same key and the original header (new IV). The result is decrypted again and compared before it's saved.
 - Saved as a new Android archive `<name>-from-iphone`; the old one is untouched (its media is hard-linked, new media is copied in). Neither phone is changed.
@@ -169,7 +169,7 @@ A connected iPhone is reached through Apple's device service (`127.0.0.1:27015`)
 
 ### Archives
 
-**Archives** lists every backup in the output folder, newest first, with **Open**, **Show**, **Restore** and the move buttons. The bin icon deletes an archive after a confirm step: the folder is moved to the Windows **Recycle Bin** (`SHFileOperation` with undo), so it can be put back. If it's too big for the Recycle Bin, Windows asks before deleting it for good. Only a WA-Vault archive folder directly inside the output folder can be deleted, and not while a backup, move or restore is running.
+**Archives** lists every backup in the output folder, newest first. Each row has **Restore** and **Open**, and a **⋯** menu with **Show in folder**, the move options and **Delete…**. Delete asks first, then the folder is moved to the Windows **Recycle Bin** (`SHFileOperation` with undo), so it can be put back. If it's too big for the Recycle Bin, Windows asks before deleting it for good. Only a WA-Vault archive folder directly inside the output folder can be deleted, and not while a backup, move or restore is running.
 
 ### Output Folder Structure
 
