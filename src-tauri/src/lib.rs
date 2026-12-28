@@ -51,6 +51,8 @@ struct BackupOptions {
     udid: Option<String>,
     /// Contacts exported as .vcf; the engine fills in names for phone numbers.
     contacts_vcf: Option<String>,
+    /// Save the phone's own contacts with the archive (default on).
+    include_contacts: Option<bool>,
 }
 
 // ------------------------------------------------------------------ helpers
@@ -257,6 +259,9 @@ async fn start_backup(app: AppHandle, state: State<'_, Engine>, opts: BackupOpti
     push_opt("--local-media", &opts.local_media);
     push_opt("--ios-backup", &opts.ios_backup);
     push_opt("--contacts-vcf", &opts.contacts_vcf);
+    if opts.include_contacts == Some(false) {
+        args.push("--no-contacts".into());
+    }
     if !opts.include_media {
         args.push("--no-media".into());
     }
@@ -284,6 +289,8 @@ struct RestoreOptions {
     job_dir: String,
     serial: Option<String>,
     include_media: bool,
+    /// Android: copy the archive's contact names (.vcf) to the phone's Download folder (default on).
+    include_contacts: Option<bool>,
     /// iPhone archive: restore the connected iPhone directly (otherwise the backup is copied for Apple Devices).
     to_iphone: Option<bool>,
     udid: Option<String>,
@@ -306,6 +313,9 @@ async fn start_restore(app: AppHandle, state: State<'_, Engine>, opts: RestoreOp
     if !opts.include_media {
         args.push("--no-media".into());
     }
+    if opts.include_contacts == Some(false) {
+        args.push("--no-contacts".into());
+    }
     let mut stdin = None;
     if opts.to_iphone.unwrap_or(false) {
         let password = opts.password.clone().unwrap_or_default();
@@ -319,6 +329,26 @@ async fn start_restore(app: AppHandle, state: State<'_, Engine>, opts: RestoreOp
         stdin = Some(password);
     }
     spawn_engine(&app, &state, args, stdin, "restore")
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AddContactsOptions {
+    job_dir: String,
+    serial: Option<String>,
+}
+
+/// Add an archive's saved contact names to the connected Android phone's Contacts app.
+#[tauri::command]
+async fn add_contacts(app: AppHandle, opts: AddContactsOptions) -> Result<Value, String> {
+    if !Path::new(&opts.job_dir).join("manifest.json").is_file() {
+        return Err(format!("Not a WA-Vault archive: {}", opts.job_dir));
+    }
+    let mut args: Vec<String> = vec!["add-contacts".into(), "--job".into(), opts.job_dir];
+    if let Some(s) = opts.serial.filter(|s| !s.is_empty()) {
+        args.extend(["--serial".into(), s]);
+    }
+    run_once(&app, args, None, "contacts").await
 }
 
 /// Connected iPhones, through Apple's driver (installed with Apple Devices or iTunes). Read-only.
@@ -488,6 +518,16 @@ fn list_archives(out_dir: String) -> Vec<Value> {
             // iPhone archives the chats can be taken from for "Add iPhone chats" on an Android archive.
             m["iphoneChats"] = json!(ios && (plain_db || restorable));
             m["restorable"] = json!(restorable);
+            // Contact names saved next to the archive (.vcf), for the new phone's Contacts: only if still there.
+            let contacts = m["contacts"]["file"].as_str().map(|f| dir.join(f)).filter(|p| p.is_file());
+            match contacts {
+                Some(p) => m["contacts"]["path"] = json!(p.to_string_lossy()),
+                None => {
+                    if let Some(o) = m.as_object_mut() {
+                        o.remove("contacts");
+                    }
+                }
+            }
             m["dir"] = json!(dir.to_string_lossy());
             m["index"] = json!(index.to_string_lossy());
             m["folder"] = json!(entry.file_name().to_string_lossy());
@@ -661,6 +701,7 @@ pub fn run() {
             scan_ios_backups,
             start_backup,
             start_restore,
+            add_contacts,
             detect_iphones,
             apple_driver_status,
             install_apple_driver,

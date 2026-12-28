@@ -23,6 +23,8 @@ export default function AndroidSetup({ settings, onBack, onStart }: {
   const [statuses, setStatuses] = useState(settings.includeStatuses);
   const [keepDb, setKeepDb] = useState(settings.keepDb);
   const [vcf, setVcf] = useState("");
+  // The phone's own contacts (names and numbers), so a move or a restore onto a new phone brings them along.
+  const [contacts, setContacts] = useState(true);
   const phone = usePhoneWatch(source === "phone");
   const { device, backup } = phone;
 
@@ -37,7 +39,7 @@ export default function AndroidSetup({ settings, onBack, onStart }: {
     includeMedia: source === "phone" && media, includeStatuses: statuses, keepDb,
     serial: source === "phone" ? device?.serial : null,
     localBackup: source === "files" ? localBackup : null, localMedia: source === "files" ? localMedia : null,
-    contactsVcf: vcf || null,
+    contactsVcf: source === "files" ? vcf || null : null, includeContacts: source === "phone" && contacts,
   });
   const pickVcf = async () => {
     const p = isTauri ? await pickFile([{ name: "Contacts", extensions: ["vcf", "vcard"] }]) : "C:\\Users\\you\\Downloads\\contacts.vcf";
@@ -82,14 +84,21 @@ export default function AndroidSetup({ settings, onBack, onStart }: {
           <Row icon={CircleDashed} tint="linear-gradient(180deg,#5ec9d9,#2a95a8)" title="Saved statuses" detail="The .Statuses folder">
             <Switch checked={statuses} onChange={setStatuses} disabled={source === "files" || !media} label="Include statuses" />
           </Row>
-          <Row icon={Contact} tint="linear-gradient(180deg,#f7b955,#d9862a)" title="Contact names"
-            detail={vcf
-              ? <span className="block truncate font-mono text-[11.5px]" title={vcf}>{vcf.split(/[\\/]/).pop()}</span>
-              : "Optional .vcf from your Contacts app"}>
-            {vcf
-              ? <button onClick={() => setVcf("")} aria-label="Remove contacts file" className="grid size-7 place-items-center rounded-lg text-fg-3 hover:bg-white/5 hover:text-fg-2 cursor-pointer"><X className="size-4" /></button>
-              : <Button size="sm" onClick={pickVcf}>Add .vcf</Button>}
-          </Row>
+          {source === "phone" ? (
+            <Row icon={Contact} tint="linear-gradient(180deg,#f7b955,#d9862a)" title="Contacts"
+              detail="Names and numbers, so a new phone gets them too">
+              <Switch checked={contacts} onChange={setContacts} label="Include contacts" />
+            </Row>
+          ) : (
+            <Row icon={Contact} tint="linear-gradient(180deg,#f7b955,#d9862a)" title="Contact names"
+              detail={vcf
+                ? <span className="block truncate font-mono text-[11.5px]" title={vcf}>{vcf.split(/[\\/]/).pop()}</span>
+                : "Optional .vcf from your Contacts app"}>
+              {vcf
+                ? <button onClick={() => setVcf("")} aria-label="Remove contacts file" className="grid size-7 place-items-center rounded-lg text-fg-3 hover:bg-white/5 hover:text-fg-2 cursor-pointer"><X className="size-4" /></button>
+                : <Button size="sm" onClick={pickVcf}>Add .vcf</Button>}
+            </Row>
+          )}
         </Group>
         <Group title="After export">
           <Row icon={Database} tint="linear-gradient(180deg,#8e8e96,#5c5c64)" title="Keep the WhatsApp database" detail="msgstore.db, next to the archive">

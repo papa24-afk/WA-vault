@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
+from . import vcard
 from .exporter import APPLE_EPOCH, AndroidReader
 
 Progress = Callable[[float, str], None]
@@ -63,6 +64,8 @@ class MergeResult:
     # "Only the iPhone chats": the Android backup's own chats left out
     chats_removed: int = 0
     messages_removed: int = 0
+    # [(name, digits)]: the names the old phone showed, for the new phone's Contacts (vcard.contact_cards)
+    contacts: list = field(default_factory=list)
 
     def stats(self) -> dict:
         out = {"chatsNew": self.chats_new, "chatsMerged": self.chats_merged, "messages": self.messages,
@@ -70,6 +73,8 @@ class MergeResult:
                "skipped": dict(self.skipped)}
         if self.chats_removed or self.messages_removed:
             out.update(chatsRemoved=self.chats_removed, messagesRemoved=self.messages_removed)
+        if self.contacts:
+            out["contacts"] = vcard.people(self.contacts)
         return out
 
 
@@ -219,6 +224,7 @@ def merge(android_db: Path, ios_db: Path, media_root: Optional[Path], *, contact
                                      {'c.archived' if 'archived' in chat_cols else '0'} AS archived
                               FROM chat c JOIN jid j ON j._id=c.jid_row_id ORDER BY c._id""").fetchall()
         pushnames: dict[str, str] = {}
+        people: list[str] = []  # person chats moved, for the iPhone's Contacts afterwards
         for n, chat in enumerate(chats, 1):
             progress(n / max(len(chats), 1) * 100, f"Chat {n:,} of {len(chats):,}")
             rows = _android_rows(a, acols, chat["id"])
@@ -237,6 +243,8 @@ def merge(android_db: Path, ios_db: Path, media_root: Optional[Path], *, contact
                 continue
 
             jid, group = chat["jid"], chat["server"] == "g.us"
+            if not group:
+                people.append(jid)
             found = next((sessions[j] for j in (jid, phone_of.get(jid), lid_of.get(jid)) if j and j in sessions), None)
             if found:
                 spk = found[0]
@@ -329,6 +337,9 @@ def merge(android_db: Path, ios_db: Path, media_root: Optional[Path], *, contact
             for j, name in pushnames.items():
                 if j not in known:
                     store.insert("WAProfilePushName", {"ZJID": j, "ZPUSHNAME": name})
+        # WhatsApp on the iPhone shows names only from its Contacts: the Android side's names (its contacts,
+        # else the name people set on WhatsApp) with phone numbers, as a .vcf to import there.
+        res.contacts = vcard.contact_cards((phone_of.get(j, j), _name(reader, j)) for j in [*people, *pushnames])
         store.finish()
         i.commit()
         check = i.execute("PRAGMA quick_check").fetchone()[0]

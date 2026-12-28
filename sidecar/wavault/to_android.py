@@ -37,6 +37,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
+from . import vcard
 from .exporter import APPLE_EPOCH
 from .transfer import MediaCopy, MergeResult, TransferError
 
@@ -546,6 +547,20 @@ class _Merger:
             if not self.a.execute("SELECT 1 FROM lid_display_name WHERE lid_row_id=?", (row[0],)).fetchone():
                 self.db.insert("lid_display_name", {"lid_row_id": row[0], "display_name": name, "username": None})
 
+    def contact_cards(self) -> list[tuple[str, str]]:
+        """The names the iPhone showed (its chats and group members), with phone numbers, for the Android
+        phone's Contacts: WhatsApp on Android shows names only from there. LIDs use the number in jid_map."""
+        pairs: list[tuple[Optional[str], Optional[str]]] = []
+        cs = self.icols["ZWACHATSESSION"]
+        if "ZPARTNERNAME" in cs:
+            people = " AND ZSESSIONTYPE=0" if "ZSESSIONTYPE" in cs else ""
+            for jid, name in self.i.execute(f"SELECT ZCONTACTJID, ZPARTNERNAME FROM ZWACHATSESSION WHERE ZCONTACTJID IS NOT NULL{people}"):
+                pairs.append((self.lid_to_phone.get(jid, jid), name))
+        if {"ZMEMBERJID", "ZCONTACTNAME"} <= self.icols["ZWAGROUPMEMBER"]:
+            for jid, name in self.i.execute("SELECT ZMEMBERJID, ZCONTACTNAME FROM ZWAGROUPMEMBER WHERE ZMEMBERJID IS NOT NULL"):
+                pairs.append((self.lid_to_phone.get(jid, jid), name))
+        return vcard.contact_cards(pairs)
+
 
 def merge(ios_db: Path, android_db: Path, fetch: Fetch, *, include_media: bool = True,
           taken: Optional[set[str]] = None, progress: Optional[Progress] = None, only_iphone: bool = False) -> MergeResult:
@@ -576,6 +591,7 @@ def merge(ios_db: Path, android_db: Path, fetch: Fetch, *, include_media: bool =
             progress(n / max(len(sessions), 1) * 100, f"Chat {n:,} of {len(sessions):,}")
             mg.chat(s)
         mg.push_names()
+        mg.res.contacts = mg.contact_cards()
         a.commit()
         if only_iphone:
             a.execute("VACUUM")  # the left-out chats' rows don't linger in free pages of the new backup

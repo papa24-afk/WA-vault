@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { FolderDown, Smartphone, Lock, LockOpen, ChevronLeft, Play, Images, Database, RefreshCw, Check, AlertTriangle, RotateCcw } from "lucide-react";
+import {
+  FolderDown, Smartphone, Lock, LockOpen, ChevronLeft, Play, Images, Database, RefreshCw, Check, AlertTriangle, RotateCcw, Contact,
+} from "lucide-react";
 import { Badge, Button, Callout, Group, More, PageHeader, PasswordField, Row, Segmented, Spinner, Switch, stagger } from "../../components/ui";
 import { IphoneCard, useIphoneFinder } from "../../components/IphoneFinder";
 import { api, isTauri, pickFolder, type BackupOptions, type IosBackupInfo } from "../../lib/engine";
@@ -27,6 +29,8 @@ export default function IosSetup({ settings, onBack, onStart }: { settings: Sett
   const [media, setMedia] = useState(settings.includeMedia);
   const [keepDb, setKeepDb] = useState(settings.keepDb);
   const [keepCopy, setKeepCopy] = useState(true);
+  // The iPhone's own contacts (names and numbers), so a move to a new phone brings them along.
+  const [contacts, setContacts] = useState(true);
 
   const scan = async (extra?: string) => {
     setScanning(true);
@@ -77,7 +81,7 @@ export default function IosSetup({ settings, onBack, onStart }: { settings: Sett
 
   const start = () => onStart({
     platform: "ios", secret: needsPw ? password : "", outDir: settings.outDir, variant: "whatsapp", engine: settings.engine,
-    includeMedia: media, includeStatuses: false, keepDb, keepIosBackup: keepCopy,
+    includeMedia: media, includeStatuses: false, keepDb, keepIosBackup: keepCopy, includeContacts: contacts,
     ...(live ? { fromIphone: true, udid: phone!.udid, iosBackup: null } : { iosBackup: chosen!.path }),
   });
 
@@ -187,6 +191,9 @@ export default function IosSetup({ settings, onBack, onStart }: { settings: Sett
             <Group title="Include">
               <Row icon={Images} tint="linear-gradient(180deg,#a578f7,#7a48e0)" title="Photos, videos & voice notes">
                 <Switch checked={media} onChange={setMedia} label="Include media" />
+              </Row>
+              <Row icon={Contact} tint="linear-gradient(180deg,#f7b955,#d9862a)" title="Contacts" detail="Names and numbers, so a new phone gets them too">
+                <Switch checked={contacts} onChange={setContacts} label="Include contacts" />
               </Row>
               <Row icon={Database} tint="linear-gradient(180deg,#8e8e96,#5c5c64)" title="Keep the WhatsApp database" detail="ChatStorage.sqlite, next to the archive">
                 <Switch checked={keepDb} onChange={setKeepDb} label="Keep database" />

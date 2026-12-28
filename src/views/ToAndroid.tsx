@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { Badge, Button, Callout, Group, More, PasswordField, Row, Segmented, Switch } from "../components/ui";
 import KeyInput from "../components/KeyInput";
+import AddContacts from "../components/AddContacts";
 import { IphoneCard, useIphoneFinder } from "../components/IphoneFinder";
 import { LogConsole } from "./backup/Progress";
 import { StageList, Step } from "./Restore";
@@ -58,6 +59,8 @@ export default function ToAndroid({ archive, fromIos, outDir, onBack, onRestore,
   const [key, setKey] = useState("");
   const [media, setMedia] = useState(true);
   const [only, setOnly] = useState(false);
+  // On the done screen: add just the contact names, for a phone that already has these chats.
+  const [names, setNames] = useState(false);
   const [err, setErr] = useState("");
   const s = run.state;
   const started = s.running || !!s.result || !!s.error || s.cancelled;
@@ -228,9 +231,22 @@ export default function ToAndroid({ archive, fromIos, outDir, onBack, onRestore,
             </div>
             <Group title="Now put it on the Android phone">
               <Step n={1} title={`Clear ${app}'s data`}>Settings → Apps → {app} → Storage → Clear data. Don't open it yet.</Step>
-              <Step n={2} title="Restore this archive">Press <b>Restore to Android phone</b> below.</Step>
+              <Step n={2} title="Restore this archive">
+                Press <b>Restore to Android phone</b> below.
+                {!!st?.contacts && <> It also adds {n(st.contacts)} contact names from the iPhone to the phone's Contacts, so {app} shows names.</>}
+              </Step>
               <Step n={3} title={`Open ${app} and tap Restore`}>Verify your number, then enter the same 64-digit key.</Step>
             </Group>
+            {!!st?.contacts && s.result.contactsFile && (
+              names ? <AddContacts jobDir={s.result.jobDir} contacts={{ count: st.contacts, from: "iPhone" }} onClose={() => setNames(false)} />
+                : (
+                  <p className="px-1 text-[12px] text-fg-3">
+                    Chats already restored on the phone?{" "}
+                    <button onClick={() => setNames(true)} className="text-fg-2 underline decoration-white/20 underline-offset-2 hover:text-fg cursor-pointer">
+                      Add just the {n(st.contacts)} contact names</button>
+                  </p>
+                )
+            )}
             {notes.length > 0 && <p className="px-1 text-[12px] text-fg-3">Messages: {notes.join(" · ")}.</p>}
             <div className="flex items-center gap-3 rounded-xl bg-white/[0.025] px-4 py-3 shadow-[inset_0_0_0_1px_var(--color-line)]">
               <ShieldCheck className="size-4 shrink-0 text-accent" />

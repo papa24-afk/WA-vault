@@ -22,7 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(HERE), str(HERE / ".deps")]
 import sidecar  # noqa: E402
-from wavault import crypt, exporter, iphone, protocol, testdata as td  # noqa: E402
+from wavault import crypt, exporter, iphone, protocol, testdata as td, vcard  # noqa: E402
 
 PASS, FAIL = [], []
 
@@ -237,6 +237,19 @@ check("WA-Vault's own reader sees all chats", len(rd.chats()) == 4)
 rd.conn.close()
 check("viewer built", (job / "index.html").is_file() and man["stats"]["messages"] == afacts["messages"] + ifacts["messages"])
 
+# The iPhone's names, for the Android phone's Contacts (WhatsApp on Android shows names only from there).
+vcf = job / sidecar.CONTACTS_FILES["iPhone"]
+cards = vcard.parse_vcards(vcf.read_text(encoding="utf-8")) if vcf.is_file() else []
+check("contacts file: the iPhone's names with numbers (Esi has no number, so she's left out)",
+      cards == [("Ama Mensah", ["+233200000001"]), ("Kofi", ["+233200000002"])], cards)
+check("contacts file is vCard 3.0 with CRLF", vcf.read_bytes().startswith(b"BEGIN:VCARD\r\nVERSION:3.0\r\n"))
+check("manifest and done event name the contacts file",
+      man.get("contacts") == {"file": vcf.name, "count": 2, "from": "iPhone"} and man["transfer"].get("contacts") == 2
+      and done.get("contactsFile") == str(vcf) and st.get("contacts") == 2, (man.get("contacts"), done.get("contactsFile")))
+viewer = "".join(p.read_text(encoding="utf-8", errors="replace") for p in job.rglob("*")
+                 if p.suffix in (".html", ".js", ".json") and "WhatsApp" not in p.parts and p.name != "manifest.json")
+check("WA-Vault's viewer shows the iPhone's name for Ama (the Android backup only had 'Ama')", "Ama Mensah" in viewer)
+
 # ================================================================== 2. again: nothing new
 print("2) Second run on the new archive")
 os.utime(job, None)
@@ -286,7 +299,8 @@ if d4:
 
 # ================================================================== 5. from an iPhone archive
 print("5) From an iPhone archive made by WA-Vault")
-bk5, _ = td.iphone_backup_rich(tmp / "iphone5", afacts["now"], password=None, udid="00008101-0000SELFTEST0005E")
+bk5, _ = td.iphone_backup_rich(tmp / "iphone5", afacts["now"], password=None, udid="00008101-0000SELFTEST0005E",
+                               address_book=True)
 base = dict(secret_stdin=False, out=str(tmp / "ios-out"), serial=None, adb=None, variant="whatsapp", skip_statuses=True,
             engine="builtin", keep_db=True, local_media=None, local_backup=None, keep_ios_backup=False,
             platform="ios", media=True, secret="", ios_backup=str(bk5))
@@ -298,11 +312,32 @@ check("iPhone archive now includes messages from the write-ahead log",
       c.execute("SELECT COUNT(*) FROM ZWAMESSAGE WHERE ZTEXT='Newest, iPhone only'").fetchone()[0] == 1)
 c.close()
 check("no -wal/-shm left next to it", not list((ios_job / "iPhone").glob("ChatStorage.sqlite-*")))
+BOOK = [("Ama Mensah", "+233200000001"), ("City Pharmacy", "0302223333"), ("Yaw Boateng", "+233245550001"),
+        ("Yaw Boateng", "0245550000")]
+ios_man = json.loads((ios_job / "manifest.json").read_text(encoding="utf-8"))
+saved5 = ios_job / "Contacts.vcf"
+check("the iPhone backup saved the iPhone's contacts (names and numbers, local numbers kept local)",
+      saved5.is_file() and vcard.read_cards(saved5) == BOOK, saved5.is_file() and vcard.read_cards(saved5))
+check("…counted by person, marked as this backup's own", ios_man.get("contacts") == {"file": "Contacts.vcf", "count": 3, "from": "backup"},
+      str(ios_man.get("contacts")))
+check("…and the address book itself isn't kept in the archive", not list(ios_job.rglob("AddressBook.sqlitedb*"))
+      and not (ios_job / ".contacts").exists())
 arch5, _ = android_archive(tmp, "android-5")
 rc, ev, err = run(sidecar.cmd_to_android, ns(arch5, tmp / "out5", ios_job=str(ios_job), password=""))
 d5 = next((e for e in ev if e["type"] == "done"), None)
 check("moved from the archive", rc == 0 and d5 and d5["stats"]["messages"] == ifacts["messages"]
       and d5["stats"]["mediaFiles"] == ifacts["media_files"], err or (d5 or {}).get("stats"))
+WITH_CHATS = sorted([*BOOK, ("Kofi", "+233200000002")], key=lambda c: (c[0].casefold(), c[1]))
+moved5 = Path(d5["jobDir"]) / sidecar.CONTACTS_FILES["iPhone"] if d5 else None
+check("the move brings the iPhone's contacts, plus names from its chats (Kofi)",
+      moved5 is not None and moved5.is_file() and vcard.read_cards(moved5) == WITH_CHATS, moved5 and moved5.is_file() and vcard.read_cards(moved5))
+check("…counted by person", d5 and d5["stats"].get("contacts") == 4, d5 and d5["stats"].get("contacts"))
+arch5b, _ = android_archive(tmp, "android-5b")
+rc, ev, err = run(sidecar.cmd_to_android, ns(arch5b, tmp / "out5b", from_backup=str(bk5), password=""))
+d5b = next((e for e in ev if e["type"] == "done"), None)
+moved5b = Path(d5b["jobDir"]) / sidecar.CONTACTS_FILES["iPhone"] if d5b else None
+check("straight from an iPhone backup: its address book is read too",
+      rc == 0 and moved5b is not None and vcard.read_cards(moved5b) == WITH_CHATS, err or (moved5b and vcard.read_cards(moved5b)))
 
 # ================================================================== 6. connected iPhone (fake device)
 print("6) Connected iPhone (simulated)")

@@ -3,8 +3,9 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowUpRight, FolderOpen, Archive as ArchiveIcon, RefreshCw, Smartphone, Apple, Plus, RotateCcw, ArrowRightLeft, Trash2,
-  MoreHorizontal, type LucideIcon,
+  MoreHorizontal, Users, type LucideIcon,
 } from "lucide-react";
+import AddContacts from "../components/AddContacts";
 import Restore from "./Restore";
 import Transfer from "./Transfer";
 import ToAndroid from "./ToAndroid";
@@ -15,7 +16,7 @@ import { cx, fmtBytes, fmtDate, n } from "../lib/format";
 export const DEMO: Archive[] = [
   { dir: "", index: "", folder: "2026-12-03_101500_Galaxy-S23", platform: "android", createdAt: "2026-12-03T10:15:00", engine: "builtin",
     device: { name: "Samsung Galaxy S23" }, stats: { chats: 184, messages: 96231 }, media: { files: 12408, bytes: 8.4e9 }, restorable: true,
-    movable: true, plainDb: true },
+    movable: true, plainDb: true, contacts: { file: "Contacts.vcf", count: 212, from: "backup" } },
   { dir: "", index: "", folder: "2026-11-20_183000_Kwames-iPhone", platform: "ios", createdAt: "2026-11-20T18:30:00", engine: "builtin",
     device: { name: "Kwame's iPhone" }, stats: { chats: 92, messages: 41870 }, media: { files: 5310, bytes: 3.1e9 }, restorable: true,
     iphoneChats: true, plainDb: true },
@@ -100,6 +101,8 @@ export default function Archives({ outDir, onNew, onCount }: { outDir: string; o
   // Delete asks first, in the row itself.
   const [confirming, setConfirming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
+  // Add contact names to a phone: a panel under the row.
+  const [naming, setNaming] = useState<string | null>(null);
 
   const load = async () => {
     setItems(null);
@@ -137,11 +140,14 @@ export default function Archives({ outDir, onNew, onCount }: { outDir: string; o
       ...(!ios && a.restorable ? [{ label: "Add iPhone chats", icon: Apple, onClick: () => setAdding({ archive: a }) }] : []),
       ...(ios && a.iphoneChats ? [{ label: "Move to Android", icon: ArrowRightLeft, onClick: () => setAdding({ fromIos: a }) }] : []),
     ];
+    // Saved names go into an Android phone's Contacts (an iPhone can't be sent them over the cable).
+    const names: MenuItem[] = !ios && a.contacts
+      ? [{ label: "Add contact names to a phone", icon: Users, onClick: () => { setConfirming(null); setNaming(a.folder); } }] : [];
     return [
       { label: "Show in folder", icon: FolderOpen, onClick: act(() => api.reveal(a.index)) },
-      ...(moves.length ? ["divider" as const, ...moves] : []),
+      ...(moves.length || names.length ? ["divider" as const, ...moves, ...names] : []),
       "divider",
-      { label: "Delete…", icon: Trash2, danger: true, onClick: () => setConfirming(a.folder) },
+      { label: "Delete…", icon: Trash2, danger: true, onClick: () => { setNaming(null); setConfirming(a.folder); } },
     ];
   };
 
@@ -210,6 +216,11 @@ export default function Archives({ outDir, onNew, onCount }: { outDir: string; o
                         <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirming(null)}>Cancel</Button>
                         <Button size="sm" variant="danger" icon={Trash2} loading={busy} onClick={() => remove(a)}>Delete</Button>
                       </div>
+                    </motion.div>
+                  )}
+                  {naming === a.folder && a.contacts && (
+                    <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
+                      <div className="mx-5 mb-4"><AddContacts jobDir={a.dir} contacts={a.contacts} onClose={() => setNaming(null)} /></div>
                     </motion.div>
                   )}
                 </AnimatePresence>

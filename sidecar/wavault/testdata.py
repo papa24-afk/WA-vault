@@ -333,9 +333,37 @@ def ios_chatstorage_rich(path: Path, now_ms: int) -> tuple[bytes, bytes, bytes, 
     return (*captured, facts)
 
 
+ADDRESS_BOOK = [  # (first, last, organization, [phone numbers as typed]) - made-up people
+    ("Ama", "Mensah", None, ["+233 20 000 0001"]),          # also in the WhatsApp chats: the address book's name wins
+    ("Yaw", "Boateng", None, ["024 555 0000", "+233 24 555 0001"]),  # two numbers, one written locally
+    (None, None, "City Pharmacy", ["030 222 3333"]),          # a business: its name is the organization
+    ("Nobody", None, None, []),                             # no number: left out
+]
+
+
+def iphone_address_book(path: Path, people=ADDRESS_BOOK) -> bytes:
+    """An AddressBook.sqlitedb with the tables WA-Vault reads (ABPerson names, ABMultiValue numbers). Returns its bytes."""
+    path.unlink(missing_ok=True)
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE ABPerson (ROWID INTEGER PRIMARY KEY, First TEXT, Last TEXT, Middle TEXT, Prefix TEXT, "
+                "Suffix TEXT, Nickname TEXT, Organization TEXT)")
+    con.execute("CREATE TABLE ABMultiValue (UID INTEGER PRIMARY KEY, record_id INTEGER, property INTEGER, identifier INTEGER, "
+                "label INTEGER, value TEXT)")
+    for first, last, org, numbers in people:
+        rid = con.execute("INSERT INTO ABPerson (First, Last, Organization) VALUES (?,?,?)", (first, last, org)).lastrowid
+        con.executemany("INSERT INTO ABMultiValue (record_id, property, identifier, label, value) VALUES (?,3,0,1,?)",
+                        [(rid, n) for n in numbers])
+        con.execute("INSERT INTO ABMultiValue (record_id, property, identifier, label, value) VALUES (?,4,0,1,?)",
+                    (rid, f"{(first or org or 'x').lower()}@example.com"))  # an email: not a phone number
+    con.commit()
+    con.close()
+    return path.read_bytes()
+
+
 def iphone_backup_rich(root: Path, now_ms: int, password: Optional[str] = PASSWORD,
-                       udid: str = "00008101-0000SELFTEST0002E") -> tuple[Path, dict]:
-    """An iPhone backup holding ios_chatstorage_rich and its media files (the video left out on purpose)."""
+                       udid: str = "00008101-0000SELFTEST0002E", address_book: bool = False) -> tuple[Path, dict]:
+    """An iPhone backup holding ios_chatstorage_rich and its media files (the video left out on purpose).
+    address_book: also the iPhone's Contacts (iphone_address_book)."""
     tmp = root / "_chatstorage"
     tmp.mkdir(parents=True, exist_ok=True)
     db, wal, shm, facts = ios_chatstorage_rich(tmp / "ChatStorage.sqlite", now_ms)
@@ -344,6 +372,12 @@ def iphone_backup_rich(root: Path, now_ms: int, password: Optional[str] = PASSWO
              (WA_DOMAIN, "ChatStorage.sqlite", db), (WA_DOMAIN, "ChatStorage.sqlite-wal", wal),
              (WA_DOMAIN, "ChatStorage.sqlite-shm", shm)]
     files += [(WA_DOMAIN, f"Message/{rel}", data) for rel, data in facts["files"].items()]
+    if address_book:
+        tmp.mkdir(parents=True, exist_ok=True)
+        ab = iphone_address_book(tmp / "AddressBook.sqlitedb")
+        shutil.rmtree(tmp, ignore_errors=True)
+        files += [("HomeDomain", "", None), ("HomeDomain", "Library", None), ("HomeDomain", "Library/AddressBook", None),
+                  ("HomeDomain", "Library/AddressBook/AddressBook.sqlitedb", ab)]
     return make_backup(root, udid, files, password, device_name="Esi's iPhone"), facts
 
 

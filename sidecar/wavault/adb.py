@@ -126,6 +126,10 @@ class Adb:
     def shell(self, command: str, timeout: float = 60) -> str:
         return self.run("shell", command, timeout=timeout, check=False).strip()
 
+    def shell_all(self, command: str, timeout: float = 60) -> str:
+        """Like shell(), with the command's error output too (Android's `content` tool reports errors there)."""
+        return self.shell(f"{command} 2>&1", timeout=timeout)
+
     # ---- discovery -------------------------------------------------------
     def start_server(self) -> None:
         self.run("start-server", timeout=30, check=False)

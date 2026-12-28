@@ -21,6 +21,7 @@ ANDROID_STAGES = [
 RESTORE_STAGES = [
     ("safety", "Safety copy of the phone's backup", 10),
     ("push_db", "Copying backup to phone", 15),
+    ("contacts", "Adding contact names", 8),
     ("push_media", "Copying media to phone", 75),
 ]
 IOS_STAGES = [
