@@ -189,6 +189,30 @@ class IosBackup:
             Path(f"{dest}{ext}").unlink(missing_ok=True)
         return dest
 
+    def extract_other(self, domain: str, rel: str, dest: Path) -> bool:
+        """Copy one file from any part of the backup (e.g. the address book). False if the backup doesn't have it."""
+        sql = "SELECT fileID FROM Files WHERE domain = ? AND relativePath = ? AND flags = 1"
+        if self._enc:
+            with self._enc.manifest_db_cursor() as cur:
+                rows = list(cur.execute(sql, (domain, rel)))
+        else:
+            con = sqlite3.connect(f"file:{self.dir / 'Manifest.db'}?mode=ro", uri=True)
+            try:
+                rows = list(con.execute(sql, (domain, rel)))
+            finally:
+                con.close()
+        if not rows:
+            return False
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if self._enc:
+            self._enc.extract_file(relative_path=rel, domain_like=domain, output_filename=str(dest))
+        else:
+            src = self.dir / rows[0][0][:2] / rows[0][0]
+            if not src.is_file():
+                return False
+            shutil.copyfile(src, dest)
+        return True
+
     def _copy_out(self, rel: str, dest: Path) -> None:
         if self._enc:
             self._enc.extract_file(relative_path=rel, domain_like=self.domain, output_filename=str(dest))

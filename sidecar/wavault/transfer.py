@@ -74,7 +74,7 @@ class MergeResult:
         if self.chats_removed or self.messages_removed:
             out.update(chatsRemoved=self.chats_removed, messagesRemoved=self.messages_removed)
         if self.contacts:
-            out["contacts"] = len(self.contacts)
+            out["contacts"] = vcard.people(self.contacts)
         return out
 
 

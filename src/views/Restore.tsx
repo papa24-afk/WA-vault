@@ -8,7 +8,9 @@ import { Badge, Button, Callout, Group, More, PasswordField, Row, Segmented, Spi
 import WirelessConnect from "../components/WirelessConnect";
 import { IphoneCard, useIphoneFinder } from "../components/IphoneFinder";
 import { LogConsole } from "./backup/Progress";
-import { api, isTauri, pickDevice, useRestoreRun, type AndroidDevice, type Archive, type ArchiveContacts } from "../lib/engine";
+import {
+  api, isTauri, pickDevice, useRestoreRun, type AndroidDevice, type Archive, type ArchiveContacts, type PhoneContactsResult,
+} from "../lib/engine";
 import { cx, fmtBytes, fmtDate, fmtDuration } from "../lib/format";
 
 type Conn = "idle" | "scanning" | "none" | "unauthorized" | "ready" | "error";
@@ -107,10 +109,9 @@ export default function Restore({ archive, onBack, backLabel = "Archives", conta
   const [connErr, setConnErr] = useState("");
   const [agree, setAgree] = useState(false);
   const [media, setMedia] = useState(true);
-  // The old phone's names, for this phone's Contacts. A backup's own contacts usually come back with the
-  // Google account, so those are off unless asked for.
+  // The old phone's names, added to this phone's Contacts. Numbers it already has are skipped, so it's on by default.
   const saved = archive.contacts;
-  const [addContacts, setAddContacts] = useState(!!saved && (contactsOn ?? saved.from !== "backup"));
+  const [addContacts, setAddContacts] = useState(!!saved && (contactsOn ?? true));
   const [err, setErr] = useState("");
   const s = run.state;
   const started = s.running || !!s.result || !!s.error || s.cancelled;
@@ -254,11 +255,9 @@ export default function Restore({ archive, onBack, backLabel = "Archives", conta
                     <Switch checked={media} onChange={setMedia} label="Copy media" />
                   </Row>
                   {saved && (
-                    <Row icon={Users} tint="linear-gradient(180deg,#5ee39a,#15994f)" title="Copy contact names to the phone"
-                      detail={saved.from === "backup"
-                        ? `${saved.count.toLocaleString()} names saved from the old phone. Not needed if your Google account brings your contacts back.`
-                        : `${saved.count.toLocaleString()} names from the ${saved.from === "iPhone" ? "iPhone" : "old phone"}, so WhatsApp shows names, not numbers. You add them in Contacts.`}>
-                      <Switch checked={addContacts} onChange={setAddContacts} label="Copy contact names" />
+                    <Row icon={Users} tint="linear-gradient(180deg,#5ee39a,#15994f)" title="Add contact names to the phone"
+                      detail={`${saved.count.toLocaleString()} names ${saved.from === "iPhone" ? "from the iPhone" : "saved from the old phone"} go into this phone's Contacts, so WhatsApp shows names, not numbers. Names it already has are skipped.`}>
+                      <Switch checked={addContacts} onChange={setAddContacts} label="Add contact names" />
                     </Row>
                   )}
                 </Group>
@@ -316,17 +315,26 @@ export default function Restore({ archive, onBack, backLabel = "Archives", conta
                   <Step n={3} title="Enter the backup password if asked">Keep the iPhone connected until it restarts.</Step>
                 </>
               ) : (() => {
-                const c = s.result.contacts as { file: string; count: number } | null | undefined;
-                const k = c ? 1 : 0;
+                const c = s.result.contacts as PhoneContactsResult | null | undefined;
+                const open = c?.remote ? (c.failed ?? c.count) : 0;  // names that still need opening from Download
+                const k = open ? 1 : 0;
                 return (
                   <>
-                    {c && (
-                      <Step n={1} title="Add the contact names first">
-                        Open <b>My Files</b> (or <b>Files</b>) → <b>Download</b>, tap <b>{c.file}</b> and open it with <b>Contacts</b> to
-                        import {c.count.toLocaleString()} names. WhatsApp then shows names instead of numbers.
+                    {c && (c.added > 0 || (!open && c.skipped > 0)) && (
+                      <Step n={0} done title={c.added ? `${c.added.toLocaleString()} contact names added` : "The contact names are already on the phone"}>
+                        {c.added ? <>They're in the phone's Contacts now, so WhatsApp shows names, not numbers.</> : null}
+                        {c.skipped > 0 && <> {c.skipped.toLocaleString()} {c.skipped === 1 ? "was" : "were"} already there.</>}
                       </Step>
                     )}
-                    <Step n={1 + k} title="Open WhatsApp and verify your number">Allow access to {c ? "contacts and files" : "files"} if asked.</Step>
+                    {open > 0 && c && (
+                      <Step n={1} title={c.added ? "Add the other contact names" : "Add the contact names first"}>
+                        The phone didn't let WA-Vault add {open.toLocaleString()} of them. Open <b>My Files</b> (or <b>Files</b>) → <b>Download</b>,
+                        tap <b>{c.file}</b> and open it with <b>Contacts</b>.
+                      </Step>
+                    )}
+                    <Step n={1 + k} title="Open WhatsApp and verify your number">
+                      Allow access to {c ? "contacts and files" : "files"} when asked{c ? ", so it shows the names" : ""}.
+                    </Step>
                     <Step n={2 + k} title="Tap Restore when it finds the backup" />
                     <Step n={3 + k} title="Enter your 64-digit key"><span className="inline-flex items-center gap-1"><KeyRound className="size-3.5" />Then let it finish.</span></Step>
                   </>

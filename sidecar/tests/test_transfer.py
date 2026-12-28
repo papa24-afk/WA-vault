@@ -79,6 +79,10 @@ def chatstorage(bk: Path, password: str, dest: Path) -> sqlite3.Connection:
 print("1) Offline transfer into an encrypted iPhone backup")
 tmp = Path(tempfile.mkdtemp(prefix="wv-tr-"))
 arch, facts = android_archive(tmp)
+# The Android phone's own contacts, saved when it was backed up: they come along to the iPhone first.
+vcard.save_vcards(arch / "Contacts.vcf", [("Ama (Android)", "+233200000001"), ("Mum", "0244444444")])
+_m = json.loads((arch / "manifest.json").read_text())
+(arch / "manifest.json").write_text(json.dumps({**_m, "contacts": {"file": "Contacts.vcf", "count": 2, "from": "backup"}}))
 src_bk = td.iphone_backup(tmp / "src", password=td.PASSWORD)
 before = tree_hash(src_bk)
 out = tmp / "out"
@@ -172,10 +176,10 @@ check("archive shows merged chats", "Family 🏠" in html and "Ama" in html)
 # The Android side's names, for the iPhone's Contacts (WhatsApp on the iPhone shows names from there).
 vcf = job / sidecar.CONTACTS_FILES["Android"]
 cards = vcard.parse_vcards(vcf.read_text(encoding="utf-8")) if vcf.is_file() else []
-check("contacts file: Ama and Kofi with their phone numbers (LIDs mapped)",
-      cards == [("Ama Mensah", ["+233200000001"]), ("Kofi", ["+233200000002"])], cards)
+check("contacts file: the Android phone's saved contacts first, then names from its chats (Kofi, LID mapped)",
+      cards == [("Ama (Android)", ["+233200000001"]), ("Kofi", ["+233200000002"]), ("Mum", ["0244444444"])], cards)
 check("manifest and done event name the contacts file",
-      man.get("contacts") == {"file": vcf.name, "count": 2, "from": "Android"} and st.get("contacts") == 2
+      man.get("contacts") == {"file": vcf.name, "count": 3, "from": "Android"} and st.get("contacts") == 3
       and done.get("contactsFile") == str(vcf), (man.get("contacts"), done.get("contactsFile")))
 
 # WA-Vault's own iPhone import can open the merged backup too.

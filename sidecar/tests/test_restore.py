@@ -89,12 +89,101 @@ finally:
 print("3) Android restore onto a simulated phone (WhatsApp 2.26 layout)")
 
 
+class FakeContacts:
+    """Android's Contacts provider as the `content` tool sees it: raw contacts and their data rows."""
+    PHONE = "vnd.android.cursor.item/phone_v2"
+    DENIED = ("Error while accessing provider:com.android.contacts\n"
+              "java.lang.SecurityException: Permission Denial: writing com.android.providers.contacts.ContactsProvider2")
+
+    def __init__(self, numbers=(), deny=False, fail_names=(), people=()):
+        self.raw, self.data, self.next = {}, [], 40
+        self.deny, self.fail_names = deny, set(fail_names)
+        for num in numbers:  # contacts already on the phone (e.g. from a Google account)
+            self._have(None, num, None)
+        for name, num, normalized in people:  # (name, number as typed, the phone's international form or None)
+            self._have(name, num, normalized)
+
+    def _have(self, name, num, normalized):
+        self.next += 1
+        self.raw[self.next] = {"account_type": "com.google"}
+        if name:
+            self.data.append({"raw_contact_id": self.next, "mimetype": "vnd.android.cursor.item/name", "data1": name})
+        self.data.append({"raw_contact_id": self.next, "mimetype": self.PHONE, "data1": num, "data4": normalized})
+
+    def run(self, cmd: str) -> str:
+        import re
+        import shlex
+        p = shlex.split(cmd)
+        if p[0] != "content":
+            return ""
+        if self.deny:
+            return self.DENIED
+        op, uri = p[1], p[p.index("--uri") + 1]
+        where = p[p.index("--where") + 1] if "--where" in p else ""
+        binds = {}
+        for i, x in enumerate(p):
+            if x == "--bind":
+                col, typ, val = p[i + 1].split(":", 2)
+                binds[col] = int(val) if typ in ("i", "l") else val
+        rows = lambda vals, col: "\n".join(f"Row: {n} {col}={v}" for n, v in enumerate(vals)) or "No result found."  # noqa: E731
+        if op == "insert" and uri.endswith("/raw_contacts"):
+            self.next += 1
+            self.raw[self.next] = binds
+            return ""
+        if op == "insert" and uri.endswith("/data"):
+            if binds.get("raw_contact_id") not in self.raw:
+                return "Error while accessing provider:com.android.contacts\njava.lang.IllegalArgumentException: no raw contact"
+            if binds.get("data1") in self.fail_names:
+                return "Error while accessing provider:com.android.contacts\njava.lang.IllegalStateException: disk full"
+            self.data.append(binds)
+            return ""
+        if op == "query" and uri.endswith("/data/phones"):
+            cols = p[p.index("--projection") + 1].split(":")
+            out = []
+            for d in self.data:
+                if d["mimetype"] != self.PHONE:
+                    continue
+                name = next((x["data1"] for x in self.data if x["raw_contact_id"] == d["raw_contact_id"]
+                             and x["mimetype"].endswith("/name")), None)
+                vals = {"data1": d["data1"], "data4": d.get("data4"), "display_name": name}
+                out.append(", ".join(f"{c}={'NULL' if vals[c] is None else vals[c]}" for c in cols))
+            return "\n".join(f"Row: {n} {r}" for n, r in enumerate(out)) or "No result found."
+        if op == "query" and uri.endswith("/raw_contacts"):
+            ids = sorted(self.raw, reverse=True)
+            m = re.fullmatch(r"_id>(\d+)", where)
+            return rows([i for i in ids if not m or i > int(m.group(1))], "_id")
+        if op == "delete" and uri.endswith("/raw_contacts"):
+            rid = int(re.fullmatch(r"_id=(\d+)", where).group(1))
+            self.raw.pop(rid, None)
+            self.data = [d for d in self.data if d["raw_contact_id"] != rid]
+            return ""
+        return "Error while accessing provider: unknown " + uri
+
+    def people(self, added_only=True) -> dict:
+        """{name: (number, account_type)} of the contacts WA-Vault added."""
+        out = {}
+        for rid, raw in self.raw.items():
+            rows = [d for d in self.data if d["raw_contact_id"] == rid]
+            name = next((d["data1"] for d in rows if d["mimetype"].endswith("/name")), None)
+            num = next((d["data1"] for d in rows if d["mimetype"] == self.PHONE), None)
+            if name or not added_only:
+                out[name] = (num, raw.get("account_type"))
+        return out
+
+
 class FakePhone:
     """Implements the Adb methods restore uses, backed by a folder that stands in for /sdcard."""
 
-    def __init__(self, fs: Path):
+    def __init__(self, fs: Path, contacts: "FakeContacts | None" = None, maker="samsung"):
         self.fs = fs
         self.log = []
+        self.contacts = contacts or FakeContacts()
+        self.maker = maker
+
+    def getprop(self, name): return self.maker if name == "ro.product.manufacturer" else ""
+    def shell_all(self, cmd):
+        self.log.append(cmd)
+        return self.contacts.run(cmd)
 
     def _p(self, remote: str) -> Path:
         return self.fs / remote.lstrip("/")
@@ -157,12 +246,14 @@ job = Path(tempfile.mkdtemp(prefix="wv-job-"))
 (job / "WhatsApp/Backups/Stickers/s.webp.crypt15").write_bytes(b"STICKER")
 (job / "WhatsApp/Media/WhatsApp Images/IMG-1.jpg").write_bytes(b"JPEG" * 50)
 VCF = sidecar.CONTACTS_FILES["iPhone"]
-(job / VCF).write_bytes(b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ama\r\nTEL;TYPE=CELL:+233200000001\r\nEND:VCARD\r\n")
+NAMES = [("Ama Mensah", "+233200000001"), ("Esi O'Neil", "+233200000003"), ("Kofi", "+233200000002")]
+vcard.save_vcards(job / VCF, NAMES)
 (job / "manifest.json").write_text(json.dumps({"platform": "android", "device": {
     "variant": "whatsapp", "remoteRoot": "/sdcard/Android/media/com.whatsapp/WhatsApp/accounts/1001"},
-    "contacts": {"file": VCF, "count": 1, "from": "iPhone"}}))
+    "contacts": {"file": VCF, "count": 3, "from": "iPhone"}}))
 
-fake = FakePhone(phone)
+# The new phone already has Kofi, saved the local way (020…): he's skipped, not added twice.
+fake = FakePhone(phone, FakeContacts(numbers=["020 000 0002"]))
 real_adb, real_find = sidecar.Adb, sidecar.adbmod.find_adb
 sidecar.Adb = lambda path, serial=None: fake
 sidecar.adbmod.find_adb = lambda explicit=None: "fake-adb"
@@ -189,12 +280,66 @@ check("Backups folder (contacts, stickers) restored",
 check("media restored into accounts/1001/Media",
       (acct / "Media/WhatsApp Images/IMG-1.jpg").read_bytes() == b"JPEG" * 50)
 check("restored backup marked as newest on the phone", any(c.startswith("touch") for c in fake.log))
-check("the iPhone's contact names copied to the phone's Download folder",
-      (phone / "sdcard/Download" / VCF).read_bytes() == (job / VCF).read_bytes())
-check("done event says where the contacts file is", d and d.get("contacts") == {
-    "file": VCF, "count": 1, "from": "iPhone", "remote": f"/sdcard/Download/{VCF}"}, str(d and d.get("contacts")))
+people = fake.contacts.people()
+check("the iPhone's names went straight into the phone's Contacts (Kofi was already there)",
+      people == {"Ama Mensah": ("+233200000001", "vnd.sec.contact.phone"), "Esi O'Neil": ("+233200000003", "vnd.sec.contact.phone")},
+      str(people))
+check("…kept in Samsung's Phone storage, not a Google account",
+      all(r.get("account_name") == "vnd.sec.contact.phone" for rid, r in fake.contacts.raw.items() if rid > 41))
+check("…as mobile numbers", all(x.get("data2") == 2 for x in fake.contacts.data if x["mimetype"].endswith("phone_v2") and x["raw_contact_id"] > 41))
+check("no file to import was left in Download", not (phone / "sdcard/Download").exists())
+check("done event: 2 added, 1 already there", d and d.get("contacts") == {
+    "file": VCF, "count": 3, "from": "iPhone", "added": 2, "skipped": 1}, str(d and d.get("contacts")))
+plan = next((e for e in ev if e["type"] == "plan"), {})
+check("the restore shows an Adding contact names step",
+      [s["id"] for s in plan.get("stages", [])] == ["safety", "push_db", "contacts", "push_media"], str(plan.get("stages")))
 
-# --no-contacts leaves the Download folder alone
+# Run it again for a phone whose chats are already restored: nothing is added twice.
+sidecar.Adb = lambda path, serial=None: fake
+sidecar.adbmod.find_adb = lambda explicit=None: "fake-adb"
+try:
+    rc5, ev5 = run(sidecar.cmd_add_contacts, argparse.Namespace(job=str(job), adb=None, serial=None))
+finally:
+    sidecar.Adb, sidecar.adbmod.find_adb = real_adb, real_find
+c5 = next((e for e in ev5 if e["type"] == "contacts"), None)
+check("add-contacts again: all 3 already there, nothing added",
+      rc5 == 0 and c5 and c5["added"] == 0 and c5["skipped"] == 3 and len(fake.contacts.people()) == 2, str(c5))
+
+# A phone that doesn't let the shell write contacts gets the file in Download instead.
+phone6 = Path(tempfile.mkdtemp(prefix="wv-phone6-"))
+fake6 = FakePhone(phone6, FakeContacts(deny=True))
+sidecar.Adb = lambda path, serial=None: fake6
+sidecar.adbmod.find_adb = lambda explicit=None: "fake-adb"
+try:
+    rc6, ev6 = run(sidecar.cmd_add_contacts, argparse.Namespace(job=str(job), adb=None, serial=None))
+finally:
+    sidecar.Adb, sidecar.adbmod.find_adb = real_adb, real_find
+c6 = next((e for e in ev6 if e["type"] == "contacts"), None)
+check("not allowed: the names file goes to the phone's Download folder to open there",
+      rc6 == 0 and c6 and c6["added"] == 0 and c6.get("remote") == f"/sdcard/Download/{VCF}"
+      and (phone6 / "sdcard/Download" / VCF).read_bytes() == (job / VCF).read_bytes(), str(c6))
+check("…with a warning that says so", any(e["type"] == "log" and e.get("level") == "warn" and "didn't let" in e["message"] for e in ev6))
+
+# One name fails half-way: no half-made contact, and only that name goes to Download.
+phone7 = Path(tempfile.mkdtemp(prefix="wv-phone7-"))
+fake7 = FakePhone(phone7, FakeContacts(fail_names={"Esi O'Neil"}), maker="Google")
+sidecar.Adb = lambda path, serial=None: fake7
+sidecar.adbmod.find_adb = lambda explicit=None: "fake-adb"
+try:
+    rc7, ev7 = run(sidecar.cmd_add_contacts, argparse.Namespace(job=str(job), adb=None, serial=None))
+finally:
+    sidecar.Adb, sidecar.adbmod.find_adb = real_adb, real_find
+c7 = next((e for e in ev7 if e["type"] == "contacts"), None)
+left7 = vcard.read_cards(phone7 / "sdcard/Download" / VCF) if (phone7 / "sdcard/Download" / VCF).is_file() else None
+check("one failure: the others are added, Esi's file goes to Download",
+      rc7 == 0 and c7 and c7["added"] == 2 and c7.get("failed") == 1 and left7 == [("Esi O'Neil", "+233200000003")], f"{c7} {left7}")
+check("…and her half-made contact was removed", set(fake7.contacts.people(added_only=False)) == {"Ama Mensah", "Kofi"},
+      str(fake7.contacts.people(added_only=False)))
+check("not a Samsung: device contacts (no account)",
+      len(fake7.contacts.raw) == 2 and all("account_type" not in r and "account_name" not in r for r in fake7.contacts.raw.values()),
+      str(fake7.contacts.raw))
+
+# --no-contacts leaves Contacts and the Download folder alone
 phone3 = Path(tempfile.mkdtemp(prefix="wv-phone3-"))
 fake3 = FakePhone(phone3)
 sidecar.Adb = lambda path, serial=None: fake3
@@ -205,8 +350,8 @@ try:
 finally:
     sidecar.Adb, sidecar.adbmod.find_adb = real_adb, real_find
 d3 = next((e for e in ev3 if e["type"] == "done"), None)
-check("--no-contacts: restored without copying the contacts file",
-      rc3 == 0 and d3 and d3.get("contacts") is None and not (phone3 / "sdcard/Download").exists())
+check("--no-contacts: restored without adding names or copying the file",
+      rc3 == 0 and d3 and d3.get("contacts") is None and not fake3.contacts.raw and not (phone3 / "sdcard/Download").exists())
 
 # Refuses cleanly when WhatsApp isn't installed
 fake2 = FakePhone(Path(tempfile.mkdtemp(prefix="wv-phone2-")))
@@ -251,6 +396,62 @@ check("Contacts.vcf: the phone's saved names with numbers",
 man4 = json.loads((job4 / "manifest.json").read_text(encoding="utf-8"))
 check("manifest marks them as this backup's own contacts",
       man4.get("contacts") == {"file": vcf4.name, "count": 2, "from": "backup"}, str(man4.get("contacts")))
+
+# ------------------------------------------------------------------ 5. contacts are part of every backup
+print("5) Backups keep the phone's own contacts")
+from wavault import address_book, backup_edit, ios, phone_contacts  # noqa: E402
+
+book_phone = FakePhone(Path(tempfile.mkdtemp(prefix="wv-phone8-")), FakeContacts(people=[
+    ("Ama Mensah", "024 123 4567", "+233241234567"),   # the phone worked out the international form
+    ("Kofi, Jr", "020 000 0002", None),                 # it couldn't: the number stays as typed
+    ("Esi", "+44 7700 900123", "+447700900123"),
+    (None, "0201111111", None)]))                        # a number with no name
+read8 = phone_contacts.read_cards(book_phone)
+check("Android: every name and number in the phone's Contacts is read",
+      read8 == [("Ama Mensah", "+233241234567"), ("Esi", "+447700900123"), ("Kofi, Jr", "0200000002")], str(read8))
+check("…a phone that won't share them: the backup goes on without them",
+      sidecar._read_phone_contacts(FakePhone(Path(tempfile.mkdtemp()), FakeContacts(deny=True))) == [])
+
+job9 = tmp4 / "job9"
+job9.mkdir()
+rc9, _ = run(lambda _: sidecar.finish(a4, job9, plain4, None, {"files": 0, "bytes": 0}, {"name": "Test"},
+                                      sidecar.Pipeline(sidecar.ANDROID_STAGES, ["export"]), time.time(), source="test",
+                                      hashes={}, delete_plain=False, contacts=wadb,
+                                      phone_cards=[("Ama (phone)", "+233200000001"), ("Yaw", "0277777777")]), None)
+saved9 = vcard.read_cards(job9 / "Contacts.vcf") if (job9 / "Contacts.vcf").is_file() else None
+check("the backup's contacts: the phone's Contacts first, then names only WhatsApp had",
+      rc9 == 0 and saved9 == [("Ama (phone)", "+233200000001"), ("Kofi", "+233200000002"), ("Yaw", "0277777777")], str(saved9))
+check("…counted by person", json.loads((job9 / "manifest.json").read_text(encoding="utf-8"))["contacts"]["count"] == 3)
+
+# An encrypted iPhone backup: its address book is read with the backup password, then deleted.
+tmp10 = Path(tempfile.mkdtemp(prefix="wv-ab-"))
+ab_bytes = td.iphone_address_book(tmp10 / "src.sqlitedb")
+bk10 = td.make_backup(tmp10 / "bk", "00008101-0000SELFTEST0010E", [
+    ("HomeDomain", "", None), ("HomeDomain", "Library", None), ("HomeDomain", "Library/AddressBook", None),
+    ("HomeDomain", "Library/AddressBook/AddressBook.sqlitedb", ab_bytes)], td.PASSWORD)
+want10 = [("Ama Mensah", "+233200000001"), ("City Pharmacy", "0302223333"), ("Yaw Boateng", "+233245550001"),
+          ("Yaw Boateng", "0245550000")]
+ib = ios.IosBackup(str(bk10), td.PASSWORD)
+got10 = sidecar._read_iphone_contacts(lambda rel, dest: ib.extract_other(address_book.DOMAIN, rel, dest), tmp10 / "w1")
+check("iPhone (encrypted backup): names and numbers from its address book", got10 == want10, str(got10))
+check("…the copied address book is deleted afterwards", not (tmp10 / "w1").exists())
+ed10 = backup_edit.BackupEditor(bk10, td.PASSWORD)
+try:
+    got10b = sidecar._read_iphone_contacts(lambda rel, dest: ed10.extract(address_book.DOMAIN, rel, dest), tmp10 / "w2")
+finally:
+    ed10.close()
+check("…the same through the backup editor the moves use", got10b == want10, str(got10b))
+check("…an iPhone backup without one gives none",
+      sidecar._read_iphone_contacts(lambda rel, dest: ios.IosBackup(str(td.iphone_backup(tmp10 / "bk2")), td.PASSWORD)
+                                    .extract_other(address_book.DOMAIN, rel, dest), tmp10 / "w3") == [])
+
+# One person with two numbers becomes one contact with both.
+fake11 = FakePhone(Path(tempfile.mkdtemp(prefix="wv-phone11-")))
+res11 = phone_contacts.add_contacts(fake11, [("Yaw Boateng", "+233245550001"), ("Yaw Boateng", "0245550000")])
+rows11 = [d for d in fake11.contacts.data if d["mimetype"].endswith("phone_v2")]
+check("one person, two numbers: one contact holding both",
+      res11["added"] == 1 and len(fake11.contacts.raw) == 1 and sorted(d["data1"] for d in rows11) == ["+233245550001", "0245550000"],
+      f"{res11} {rows11}")
 
 print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
 sys.exit(1 if FAIL else 0)

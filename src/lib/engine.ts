@@ -57,6 +57,11 @@ export interface Archive {
   contacts?: ArchiveContacts;
 }
 export interface ArchiveContacts { file: string; count: number; from?: "iPhone" | "Android" | "backup"; path?: string }
+/** Saved names put into an Android phone's Contacts. skipped: numbers the phone already had. remote: where the .vcf went
+ *  on the phone when some or all couldn't be added directly (failed of them), to open there. */
+export interface PhoneContactsResult {
+  file: string; count: number; from?: ArchiveContacts["from"]; added: number; skipped: number; failed?: number; remote?: string;
+}
 /** A connected iPhone, as Apple's driver reports it. state "ready" = usable; otherwise `message` says what to do. */
 export interface IphoneInfo {
   udid: string; connection: string; state: "ready" | "trust" | "locked" | "missing" | "service" | string; message?: string;
@@ -98,11 +103,13 @@ export interface BackupOptions {
   fromIphone?: boolean; udid?: string | null;
   /** Contacts exported as .vcf: names for phone numbers. */
   contactsVcf?: string | null;
+  /** Save the phone's own contacts (names and numbers) with the archive. Default on. */
+  includeContacts?: boolean;
 }
 
 export interface RestoreOptions {
   jobDir: string; serial?: string | null; includeMedia: boolean;
-  /** Android: copy the archive's contact names (.vcf) to the phone's Download folder. Default on. */
+  /** Android: add the archive's saved contact names to the phone's Contacts. Default on. */
   includeContacts?: boolean;
   /** iPhone archive: restore the connected iPhone directly (otherwise copy the backup for Apple Devices). */
   toIphone?: boolean; udid?: string | null;
@@ -137,6 +144,9 @@ export const api = {
   scanIos: (path?: string) => invoke<{ roots: string[]; backups: IosBackupInfo[] }>("scan_ios_backups", { path: path ?? null }),
   start: (opts: BackupOptions) => invoke<void>("start_backup", { opts }),
   restore: (opts: RestoreOptions) => invoke<void>("start_restore", { opts }),
+  /** Adds an archive's saved contact names to the connected Android phone's Contacts. */
+  addContacts: (jobDir: string, serial?: string | null) =>
+    invoke<PhoneContactsResult>("add_contacts", { opts: { jobDir, serial: serial ?? null } }),
   detectIphones: () => invoke<{ service: boolean; devices: IphoneInfo[]; message?: string }>("detect_iphones"),
   appleDriverStatus: () => invoke<AppleDriverStatus>("apple_driver_status"),
   /** Installs Apple Devices from the Microsoft Store if needed and starts Apple's driver. Progress: "appledriver" events. */
@@ -440,7 +450,8 @@ async function demoRestore(dispatch: (e: Ev) => void, platform: Platform, direct
     ? [{ id: "check", label: "Checking the iPhone" }, { id: "prepare", label: "Preparing the saved backup" }, { id: "restore", label: "Restoring the iPhone" }]
     : platform === "ios"
     ? [{ id: "safety", label: "Setting the current backup aside" }, { id: "push_db", label: "Putting the saved backup back" }]
-    : [{ id: "safety", label: "Safety copy of the phone's backup" }, { id: "push_db", label: "Copying backup to phone" }, { id: "push_media", label: "Copying media to phone" }];
+    : [{ id: "safety", label: "Safety copy of the phone's backup" }, { id: "push_db", label: "Copying backup to phone" },
+       ...(contacts ? [{ id: "contacts", label: "Adding contact names" }] : []), { id: "push_media", label: "Copying media to phone" }];
   dispatch({ type: "plan", stages, skipped: [] });
   for (const st of stages) {
     dispatch({ type: "stage", stage: st.id, status: "active" });
@@ -453,6 +464,6 @@ async function demoRestore(dispatch: (e: Ev) => void, platform: Platform, direct
   }
   dispatch({ type: "done", restore: true, platform, target: "/sdcard/Android/media/com.whatsapp/WhatsApp/accounts/1001",
     contacts: platform === "android" && contacts
-      ? { file: "Contacts from iPhone.vcf", count: 87, from: "iPhone", remote: "/sdcard/Download/Contacts from iPhone.vcf" } : null,
+      ? { file: "Contacts from iPhone.vcf", count: 87, from: "iPhone", added: 84, skipped: 3 } : null,
     safetyDir: "C:/Users/you/Documents/WA-Vault Backups/demo/phone-before-restore-20261203", stats: { mediaFiles: 375, mediaBytes: 1.9e8, seconds: 41 } });
 }

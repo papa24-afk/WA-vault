@@ -8,6 +8,7 @@
     sidecar backup --platform android ...  extract DB -> decrypt -> pull media -> build archive
     sidecar backup --platform ios ...      (back up connected iPhone ->) unlock backup -> extract DB -> media -> archive
     sidecar restore --job DIR [--to-iphone] Android: push the WhatsApp backup; iPhone: restore the phone directly
+    sidecar add-contacts --job DIR         add an archive's saved contact names to a connected Android phone's Contacts
     sidecar transfer --job DIR ...         Android archive -> back up iPhone -> merge chats -> restore iPhone
     sidecar to-android --job DIR ...       iPhone chats -> added to an Android archive's own backup -> new archive
                                            (then `restore` puts it on the Android phone)
@@ -36,7 +37,8 @@ from pathlib import Path
 from typing import Optional
 
 from wavault import adb as adbmod
-from wavault import backup_edit, crypt, exporter, ios, iphone, protocol, to_android, transfer, vcard, wireless
+from wavault import (address_book, backup_edit, crypt, exporter, ios, iphone, phone_contacts, protocol, to_android,
+                     transfer, vcard, wireless)
 from wavault.adb import Adb, AdbError, local_tree_size
 from wavault.protocol import (ANDROID_STAGES, IOS_STAGES, RESTORE_IOS_STAGES, RESTORE_IPHONE_STAGES, RESTORE_STAGES,
                               TO_ANDROID_STAGES, TRANSFER_STAGES, Pipeline, emit, log, warn)
@@ -275,6 +277,9 @@ def run_android(a, secret: str, t0: float) -> int:
         src = android_pull_db(adb, backup, db_dir, pipe)
         media_root = wa_dir
 
+    # The phone's own contacts (names and numbers), so a move or restore can put them on the new phone.
+    phone_cards = _read_phone_contacts(adb) if adb and getattr(a, "save_contacts", True) else []
+
     if plain_src:
         plain = src
     else:
@@ -324,7 +329,31 @@ def run_android(a, secret: str, t0: float) -> int:
         device["variant"] = a.variant
     return finish(a, job, plain, media_root, media, device, pipe, t0,
                   source=backup.path if backup else str(src), hashes={"backup": crypt.sha256_file(src)},
-                  delete_plain=not a.keep_db and not plain_src, contacts=contacts)
+                  delete_plain=not a.keep_db and not plain_src, contacts=contacts, phone_cards=phone_cards)
+
+
+def _read_phone_contacts(adb: Adb) -> list:
+    try:
+        cards = phone_contacts.read_cards(adb)
+    except (phone_contacts.ContactsError, AdbError) as e:
+        warn(f"The phone's contacts couldn't be read ({e}), so this backup doesn't include them.")
+        return []
+    log(f"Saved the phone's contacts: {vcard.people(cards):,} people with phone numbers.")
+    return cards
+
+
+def _read_iphone_contacts(extract, work: Path) -> list:
+    """The iPhone's contacts from its backup. extract(relativePath, dest) copies a HomeDomain file out."""
+    try:
+        cards = address_book.from_backup(extract, work)
+    except Exception as e:  # noqa: BLE001 - contacts are a bonus; the chats matter
+        log(f"The iPhone's contacts couldn't be read from the backup ({e}).", "warn")
+        return []
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if cards:
+        log(f"Read the iPhone's contacts: {vcard.people(cards):,} people with phone numbers.")
+    return cards
 
 
 # =================================================================== ios
@@ -391,6 +420,9 @@ def run_ios(a, secret: str, t0: float) -> int:
         base = job / "iPhone"
         plain = bk.extract_db(base / "ChatStorage.sqlite")
         pipe.finish("extract_db", f"ChatStorage.sqlite · {plain.stat().st_size / 1048576:.1f} MB")
+        # The iPhone's own contacts (names and numbers), so a move can put them on the new phone.
+        phone_cards = _read_iphone_contacts(lambda rel, dest: bk.extract_other(address_book.DOMAIN, rel, dest),
+                                            job / ".contacts") if getattr(a, "save_contacts", True) else []
 
         media = {"files": 0, "bytes": 0}
         if a.media:
@@ -425,25 +457,28 @@ def run_ios(a, secret: str, t0: float) -> int:
         pipe.finish("snapshot", f"{copied / 1073741824:.1f} GB restorable copy saved")
     return finish(a, job, plain, base / "Message", media, device, pipe, t0,
                   source=f"connected iPhone ({info['name']})" if live else a.ios_backup,
-                  hashes={}, delete_plain=not a.keep_db)
+                  hashes={}, delete_plain=not a.keep_db, phone_cards=phone_cards)
 
 
 # =================================================================== shared tail
-def finish(a, job, plain, media_root, media, device, pipe, t0, *, source, hashes, delete_plain, contacts=None) -> int:
-    pipe.start("export", "Reading database…")
-    stats, used = exporter.export(a.engine, plain, job, media_root, lambda p, m: pipe.update("export", p, m),
-                                  contacts=contacts, book=getattr(a, "_book", None))
-    pipe.finish("export", f"{stats['chats']:,} chats · {stats['messages']:,} messages")
-    if plain.exists():
-        hashes["database"] = crypt.sha256_file(plain)
-    saved_contacts = None
+def finish(a, job, plain, media_root, media, device, pipe, t0, *, source, hashes, delete_plain, contacts=None,
+           phone_cards=None) -> int:
+    # The phone's contacts (phone_cards: its Contacts app), plus on Android the names in wa.db, are saved
+    # with the archive so a move or a restore onto another phone brings them along.
+    cards = list(phone_cards or [])
     if a.platform == "android" and contacts:
-        # The phone's own contact names (wa.db), so a restore onto another phone can bring them along.
         names = exporter.address_book(contacts)
         if names:
             lids = exporter.lid_map(plain) if plain.exists() else {}
-            saved_contacts = save_contacts(job, vcard.contact_cards((lids.get(j, j), n) for j, n in names.items()),
-                                           CONTACTS_FILES["backup"], "backup")
+            cards = vcard.merge_cards(cards, vcard.contact_cards((lids.get(j, j), n) for j, n in names.items()))
+    pipe.start("export", "Reading database…")
+    stats, used = exporter.export(a.engine, plain, job, media_root, lambda p, m: pipe.update("export", p, m),
+                                  contacts=contacts,
+                                  book=getattr(a, "_book", None) or (vcard.book_from_cards(cards) if cards else None))
+    pipe.finish("export", f"{stats['chats']:,} chats · {stats['messages']:,} messages")
+    if plain.exists():
+        hashes["database"] = crypt.sha256_file(plain)
+    saved_contacts = save_contacts(job, cards, CONTACTS_FILES["backup"], "backup")
     if delete_plain:
         plain.unlink(missing_ok=True)
         if contacts:
@@ -470,8 +505,9 @@ def save_contacts(job: Path, cards: list, file_name: str, source: str) -> Option
     if not cards:
         return None
     vcard.save_vcards(job / file_name, cards)
-    log(f"Saved {len(cards):,} contact name{'' if len(cards) == 1 else 's'} in {file_name}, for the new phone's Contacts.")
-    return {"file": file_name, "count": len(cards), "from": source}
+    n = vcard.people(cards)
+    log(f"Saved {n:,} contact{'' if n == 1 else 's'} in {file_name}, for the new phone's Contacts.")
+    return {"file": file_name, "count": n, "from": source}
 
 
 def load_phonebook(a):
@@ -641,22 +677,79 @@ def archive_contacts(job: Path, manifest: dict) -> Optional[dict]:
     return {**c, "path": str(path)} if path and path.is_file() else None
 
 
-def _push_contacts(adb: Adb, job: Path, manifest: dict) -> Optional[dict]:
-    """Copy the archive's .vcf to the phone's Download folder to import in Contacts. Never fails the restore."""
-    c = archive_contacts(job, manifest)
-    if not c:
-        return None
-    remote = f"{PHONE_DOWNLOADS}/{c['file']}"
-    adb.mkdirs(PHONE_DOWNLOADS)
-    rc, out = adb.push(c["path"], remote)
+def _push_vcf(adb: Adb, local: Path, name: str) -> Optional[str]:
+    """Copy a .vcf to the phone's Download folder, to open in Contacts there. Returns where it went."""
+    remote = f"{PHONE_DOWNLOADS}/{name}"
+    try:
+        adb.mkdirs(PHONE_DOWNLOADS)
+        rc, out = adb.push(str(local), remote)
+    except AdbError as e:
+        rc, out = 1, str(e)
     if rc != 0:
-        warn(f"The contact names weren't copied to the phone ({out[-160:].strip()}). {c['file']} is in the archive "
+        warn(f"The contact names weren't copied to the phone ({out[-160:].strip()}). {name} is in the archive "
              "folder: copy it to the phone and open it there to add the names.")
         return None
     # So the Files and Downloads apps list it straight away (harmless where the broadcast is ignored).
     adb.shell(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d {adbmod.q('file://' + remote)}")
-    log(f"Copied {c['count']:,} contact names to the phone: {remote}")
-    return {"file": c["file"], "count": c["count"], "from": c.get("from"), "remote": remote}
+    log(f"Copied {name} to the phone: {remote}")
+    return remote
+
+
+def _contacts_to_phone(adb: Adb, job: Path, manifest: dict, progress=None) -> Optional[dict]:
+    """Put the archive's saved contact names into the phone's Contacts (WhatsApp shows names only from there).
+    Names the phone already has are skipped. If the phone won't take them over USB, the .vcf goes to its
+    Download folder to open there instead. Never fails the restore."""
+    c = archive_contacts(job, manifest)
+    if not c:
+        return None
+    entry = {"file": c["file"], "count": c["count"], "from": c.get("from"), "added": 0, "skipped": 0}
+    try:
+        res = phone_contacts.add_contacts(adb, vcard.read_cards(c["path"]), progress)
+    except (phone_contacts.ContactsError, AdbError, OSError) as e:
+        warn(f"This phone didn't let WA-Vault add the names to Contacts ({e}). {c['file']} goes to its Download "
+             "folder instead: open it there to add them.")
+        remote = _push_vcf(adb, Path(c["path"]), c["file"])
+        return {**entry, **({"remote": remote} if remote else {})}
+    entry.update(added=res["added"], skipped=res["skipped"])
+    log(f"Added {res['added']:,} contact name{'' if res['added'] == 1 else 's'} to the phone's Contacts"
+        + (f" ({res['skipped']:,} already there)" if res["skipped"] else "") + ".")
+    if res["failed"]:
+        entry["failed"] = len(res["failed"])
+        with tempfile.TemporaryDirectory(prefix="wv-contacts-") as tmp:
+            rest = Path(tmp) / c["file"]
+            vcard.save_vcards(rest, res["failed"])
+            remote = _push_vcf(adb, rest, c["file"])
+        if remote:
+            entry["remote"] = remote
+    return entry
+
+
+def _connected(adb: Adb) -> None:
+    state = adb.state()
+    if state == "unauthorized":
+        raise AdbError("The phone hasn't allowed this computer yet. Unlock it and tap Allow on the USB debugging prompt.")
+    if state != "device":
+        raise AdbError("No phone connected. Plug it in (or connect over Wi-Fi), unlock it and make sure debugging is on.")
+
+
+def cmd_add_contacts(a) -> int:
+    """Add an archive's saved contact names to a connected Android phone's Contacts, for a phone whose chats
+    are already restored. Emits one "contacts" event."""
+    job = Path(a.job).expanduser().resolve()
+    manifest = json.loads((job / "manifest.json").read_text(encoding="utf-8")) if (job / "manifest.json").is_file() else {}
+    if not archive_contacts(job, manifest):
+        raise AdbError("This archive has no contact names saved. Move the chats again with this version of WA-Vault, "
+                       "then add the names from the new archive.")
+    adb = Adb(adbmod.find_adb(a.adb), a.serial)
+    _connected(adb)
+
+    def tick(i: int, n: int) -> None:
+        if i == n or i % 10 == 0:
+            log(f"Contact names: {i:,} of {n:,}")
+
+    res = _contacts_to_phone(adb, job, manifest, tick)
+    emit("contacts", **res)
+    return 0
 
 
 def cmd_restore(a) -> int:
@@ -681,11 +774,7 @@ def cmd_restore(a) -> int:
     pkg, folder = adbmod.VARIANTS[variant]
 
     adb = Adb(adbmod.find_adb(a.adb), a.serial)
-    state = adb.state()
-    if state == "unauthorized":
-        raise AdbError("The phone hasn't allowed this computer yet. Unlock it and tap Allow on the USB debugging prompt.")
-    if state != "device":
-        raise AdbError("No phone connected. Plug it in (or connect over Wi-Fi), unlock it and make sure debugging is on.")
+    _connected(adb)
     if not adb.installed(pkg):
         raise AdbError(f"{folder} isn't installed on this phone. Install it from the Play Store, but don't open it yet.")
 
@@ -700,7 +789,9 @@ def cmd_restore(a) -> int:
     media_target = targets[0]
     local_media = src / "Media"
     has_media = a.media and local_media.is_dir() and any(local_media.iterdir())
-    pipe = Pipeline(RESTORE_STAGES, ["safety", "push_db"] + (["push_media"] if has_media else []))
+    has_contacts = getattr(a, "contacts", True) and archive_contacts(job, manifest) is not None
+    pipe = Pipeline(RESTORE_STAGES, ["safety", "push_db"] + (["contacts"] if has_contacts else [])
+                    + (["push_media"] if has_media else []))
     log(f"Restoring {db.name} ({db.stat().st_size / 1048576:.1f} MB) to {', '.join(targets)}")
 
     # 1. Safety copy of whatever backup the phone has now.
@@ -744,9 +835,23 @@ def cmd_restore(a) -> int:
             adb.mkdirs(f"{t}/Backups")
             adb.push(str(src / "Databases" / "wa.db.crypt15"), f"{t}/Backups/wa.db.crypt15")
         pipe.update("push_db", (i + 1) / len(targets) * 100, f"Copied to {i + 1} of {len(targets)} folders")
-    # The old phone's contact names, for this phone's Contacts app (WhatsApp shows names only from there).
-    phone_contacts = _push_contacts(adb, job, manifest) if getattr(a, "contacts", True) else None
     pipe.finish("push_db", f"{db.name} is now the newest backup on the phone")
+
+    # The old phone's contact names, into this phone's Contacts app (WhatsApp shows names only from there).
+    names = None
+    if has_contacts:
+        pipe.start("contacts", "Adding contact names to the phone…")
+        names = _contacts_to_phone(adb, job, manifest,
+                                   lambda i, n: pipe.update("contacts", i / n * 100, f"{i:,} of {n:,} names"))
+        if not names:
+            done_msg = "Contact names not added"
+        elif names["added"]:
+            done_msg = f"{names['added']:,} names added to Contacts"
+        elif names.get("remote"):
+            done_msg = "Copied the names file to the phone's Download folder"
+        else:
+            done_msg = "The names are already on the phone"
+        pipe.finish("contacts", done_msg)
 
     # 3. Media, into the folder WhatsApp reads after restoring.
     media = {"files": 0, "bytes": 0, "failedFolders": []}
@@ -771,7 +876,7 @@ def cmd_restore(a) -> int:
         pipe.finish("push_media", f"{media['files']:,} files · {media['bytes'] / 1048576:,.0f} MB")
 
     emit("done", restore=True, jobDir=str(job), target=media_target, safetyDir=str(safety) if saved else None,
-         backup=db.name, variant=variant, contacts=phone_contacts,
+         backup=db.name, variant=variant, contacts=names,
          stats={"mediaFiles": media["files"], "mediaBytes": media["bytes"],
                 "failedFolders": media["failedFolders"], "seconds": round(time.time() - t0, 1)})
     return 0
@@ -956,6 +1061,10 @@ def cmd_transfer(a) -> int:
         stats, used = exporter.export(a.engine, plain_ios, job, base / "Message",
                                       lambda p, m: pipe.update("export", 60 + p * 0.4, m))
         src_dev = src_manifest.get("device") or {}
+        # The Android phone's contacts saved with its backup, plus the names its WhatsApp showed, for the iPhone.
+        android_book = archive_contacts(src, src_manifest)
+        if android_book:
+            res.contacts = vcard.merge_cards(vcard.read_cards(android_book["path"]), res.contacts)
         saved_contacts = save_contacts(job, res.contacts, CONTACTS_FILES["Android"], "Android")
         manifest = {
             "tool": f"WA-Vault {VERSION}", "platform": "ios", "createdAt": datetime.now().isoformat(timespec="seconds"),
@@ -1067,6 +1176,34 @@ def _iphone_chats(a, password: str, domain: str, work: Path, pipe: Pipeline, out
     return ios_db, fetch, info, ed
 
 
+def _iphone_book(a, password: str, work: Path, ed) -> list:
+    """The iPhone's contacts: from the iPhone backup just opened, else the iPhone archive's saved contacts
+    (or the full iPhone backup kept in it). Empty when there's no way to read them."""
+    where = work / "iphone-contacts"
+    if ed:
+        return _read_iphone_contacts(lambda rel, dest: ed.extract(address_book.DOMAIN, rel, dest), where)
+    if not a.ios_job:
+        return []
+    job = Path(a.ios_job).expanduser().resolve()
+    m = json.loads((job / "manifest.json").read_text(encoding="utf-8")) if (job / "manifest.json").is_file() else {}
+    saved = archive_contacts(job, m)
+    if saved:
+        return vcard.read_cards(saved["path"])
+    rel = (m.get("device") or {}).get("iosBackupCopy")
+    if not rel or not (job / rel / "Manifest.db").is_file():
+        return []
+    try:
+        kept = backup_edit.BackupEditor(job / rel, password)
+    except Exception as e:  # noqa: BLE001 - e.g. an encrypted backup and no password: the chats still move
+        log(f"The iPhone's contacts couldn't be read from the backup in its archive ({e}); "
+            "using the names its WhatsApp showed.", "warn")
+        return []
+    try:
+        return _read_iphone_contacts(lambda r, dest: kept.extract(address_book.DOMAIN, r, dest), where)
+    finally:
+        kept.close()
+
+
 def cmd_to_android(a) -> int:
     """Add an iPhone's WhatsApp chats to an Android archive's own WhatsApp backup and save the result as a
     new Android archive, locked with the same 64-digit key. Neither phone is changed: Restore puts the new
@@ -1115,8 +1252,9 @@ def cmd_to_android(a) -> int:
                 pass
         pipe.finish("read_android", "Key accepted · " + enc.name)
 
-        # 2. The iPhone chats.
+        # 2. The iPhone chats, and the iPhone's contacts for the Android phone's Contacts app.
         ios_db, fetch, info, ed = _iphone_chats(a, password, domain, work, pipe, out_root)
+        iphone_cards = _iphone_book(a, password, work, ed)
 
         # 3. Add them to the Android database.
         pipe.start("convert", "Adding the chats…")
@@ -1181,7 +1319,9 @@ def cmd_to_android(a) -> int:
 
         # 6. Viewer + manifest. Restore uses device.remoteRoot / variant to put it back the same way.
         pipe.start("export", "Building the viewer…")
-        # The iPhone's names: a .vcf for the Android phone's Contacts, and names in WA-Vault's own viewer.
+        # The iPhone's contacts (and, for anyone not in them, the names its WhatsApp showed): a .vcf that Restore
+        # adds to the Android phone's Contacts, and names in WA-Vault's own viewer.
+        res.contacts = vcard.merge_cards(iphone_cards, res.contacts)
         saved_contacts = save_contacts(job, res.contacts, CONTACTS_FILES["iPhone"], "iPhone")
         contacts = wa / "Databases" / "wa.db"
         stats, used = exporter.export(a.engine, kept, job, wa, lambda p, m: pipe.update("export", p, m),
@@ -1424,6 +1564,8 @@ def main() -> int:
     b.add_argument("--local-backup", help="Android offline import: msgstore.db.crypt15 or decrypted .db on this PC")
     b.add_argument("--local-media", help="Android offline import: WhatsApp folder containing Media/")
     b.add_argument("--ios-backup", help="iPhone backup folder (contains Manifest.db)")
+    b.add_argument("--no-contacts", dest="save_contacts", action="store_false",
+                   help="don't save the phone's own contacts (names and numbers) with the archive")
     b.add_argument("--contacts-vcf", help="contacts exported as .vcf; fills in names for phone numbers")
     b.add_argument("--country-code", default="", help="your country calling code (e.g. 233) for local numbers in the .vcf")
     b.add_argument("--keep-ios-backup", action="store_true",
@@ -1439,12 +1581,17 @@ def main() -> int:
     r.add_argument("--variant", choices=list(adbmod.VARIANTS))
     r.add_argument("--no-media", dest="media", action="store_false")
     r.add_argument("--no-contacts", dest="contacts", action="store_false",
-                   help="Android: don't copy the archive's contact names (.vcf) to the phone's Download folder")
+                   help="Android: don't add the archive's saved contact names to the phone's Contacts")
     r.add_argument("--to-iphone", action="store_true",
                    help="iPhone archive: restore the connected iPhone from its saved backup")
     r.add_argument("--udid", help="which iPhone, when more than one is connected")
     r.add_argument("--secret-stdin", action="store_true", help="read the iPhone backup password from stdin")
     r.add_argument("--secret", help="(testing only; visible in the process list)")
+
+    ac = sub.add_parser("add-contacts", help="add an archive's saved contact names to a connected Android phone's Contacts")
+    ac.add_argument("--job", required=True, help="archive folder with saved contact names (manifest 'contacts')")
+    ac.add_argument("--adb")
+    ac.add_argument("--serial")
 
     sub.add_parser("iphone-detect", help="connected iPhones, through Apple Devices / iTunes' driver")
 
@@ -1490,7 +1637,8 @@ def main() -> int:
     try:
         return {"detect": cmd_detect, "wireless-scan": cmd_wireless_scan, "wireless-connect": cmd_wireless_connect,
                 "ios-scan": cmd_ios_scan, "iphone-detect": cmd_iphone_detect, "backup": cmd_backup,
-                "restore": cmd_restore, "transfer": cmd_transfer, "to-android": cmd_to_android,
+                "restore": cmd_restore, "add-contacts": cmd_add_contacts, "transfer": cmd_transfer,
+                "to-android": cmd_to_android,
                 "selftest": cmd_selftest}[a.cmd](a)
     except iphone.IphoneError as e:
         emit("error", message=str(e), kind=type(e).__name__, reason=e.kind)

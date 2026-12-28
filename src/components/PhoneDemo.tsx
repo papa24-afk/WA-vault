@@ -100,6 +100,13 @@ const usbDialog = (
   </>
 );
 
+// A chat list after the names were added (made-up people).
+const CHATS: [string, string, string][] = [
+  ["Ama Mensah", "Ok, see you at 6", "12:14"], ["Kofi Boateng", "Photo", "11:02"], ["Abena Owusu", "Thanks!", "Yesterday"],
+  ["Yaw Asante", "Voice message", "Mon"], ["Efua Darko", "Sent the documents", "Sun"],
+];
+const AVATARS = ["#8ab4f8", "#f6aea9", "#a8dab5", "#fdd663", "#c58af9"];
+
 function androidScreens(role: PhoneRole, other?: PhoneKind): Screen[] {
   if (role === "from") return [
     {
@@ -127,7 +134,6 @@ function androidScreens(role: PhoneRole, other?: PhoneKind): Screen[] {
     },
     { caption: "Plug it into this PC with a cable (or connect over Wi-Fi) and tap Allow.", body: usbDialog },
   ];
-  const contactsFile = other === "iphone" ? "Contacts from iPhone.vcf" : "Contacts.vcf";
   return [
     {
       caption: "Install WhatsApp, but don't open it. Already set up? Settings → Apps → WhatsApp → Storage → Clear data.",
@@ -156,23 +162,22 @@ function androidScreens(role: PhoneRole, other?: PhoneKind): Screen[] {
     },
     ...(other ? [{
       caption: other === "iphone"
-        ? `So chats show names, not numbers: Files → Download → tap ${contactsFile} and import it to Contacts.`
-        : `Names didn't come back with your Google account? Files → Download → tap ${contactsFile} and import it.`,
+        ? "Chats show names, not numbers: WA-Vault adds the iPhone's contact names to Contacts for you. Allow WhatsApp to see contacts."
+        : "The old phone's contact names go into Contacts too, so chats show names. Allow WhatsApp to see contacts.",
       body: (<>
-        <ABar title="Download" />
-        <div className="mx-2.5 mb-2 flex items-center gap-1.5 rounded-full bg-white/[0.07] px-2.5 py-[5px] text-[7.5px] text-[#9aa0a6]"><Search className="size-[9px]" />Search</div>
-        <Tap className="mx-1.5 rounded-[8px]">
-          <div className="flex items-center gap-2 rounded-[8px] px-2 py-1.5">
-            <span className="grid size-6 place-items-center rounded-[6px] bg-[#8ab4f8]/20 text-[#8ab4f8]"><FileText className="size-3.5" /></span>
-            <div className="min-w-0"><div className="truncate text-[8px]">{contactsFile}</div><div className="text-[6.5px] text-[#9aa0a6]">2 KB · Today</div></div>
-          </div>
-        </Tap>
-        <div className="absolute inset-x-0 bottom-0 rounded-t-[14px] bg-[#2b2d31] px-3 pb-3 pt-2.5">
-          <div className="mx-auto mb-2 h-[3px] w-6 rounded-full bg-white/30" />
-          <div className="text-[9px] font-medium">Import contacts?</div>
-          <div className="mt-0.5 text-[7px] text-[#9aa0a6]">Save to: Phone</div>
-          <div className="mt-2"><ABtn>Import</ABtn></div>
+        <div className="flex items-center justify-between px-3 pb-1.5 pt-1.5">
+          <span className="text-[11px] font-semibold text-[#3ddc84]">WhatsApp</span><Search className="size-3 text-[#9aa0a6]" />
         </div>
+        {CHATS.map(([who, last, when], i) => (
+          <div key={who} className="flex items-center gap-2 px-2.5 py-[6px]">
+            <span className="grid size-[22px] shrink-0 place-items-center rounded-full text-[8px] font-semibold text-[#0b0b0c]"
+              style={{ background: AVATARS[i % AVATARS.length] }}>{who[0]}</span>
+            <div className="min-w-0 flex-1">
+              <div className="flex justify-between gap-1"><span className="truncate text-[8.5px] font-medium">{who}</span><span className="shrink-0 text-[6.5px] text-[#9aa0a6]">{when}</span></div>
+              <div className="truncate text-[7px] text-[#9aa0a6]">{last}</div>
+            </div>
+          </div>
+        ))}
       </>),
     }] : []),
   ];

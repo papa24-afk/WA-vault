@@ -168,7 +168,63 @@ def load_vcf(path: Optional[Path | str], country_code: str = "") -> Optional[Pho
 
 # ---------------------------------------------------------------------- writing
 # WhatsApp shows names only from the phone's own Contacts app, and moving chats doesn't move an address
-# book. So a move saves the names the old phone showed as a .vcf for the new phone to import.
+# book. So backups keep the phone's contacts, and a move saves the names the old phone showed, as a .vcf
+# that a restore puts in the new phone's Contacts.
+#
+# A card is (name, number). The number is written as the phone had it, cleaned: "+233241234567" when it is
+# international, or local digits such as "0241234567" (those still work on a phone in the same country).
+MATCH = 9  # numbers are the same person when their last 9 digits match: +233 24 123 4567 and 024 123 4567
+
+
+def number_key(number: Optional[str]) -> str:
+    return re.sub(r"\D", "", number or "")[-MATCH:]
+
+
+def clean_tel(raw: Optional[str]) -> Optional[str]:
+    """'+233 24-123 4567' -> '+233241234567'; '0024…' -> '+24…'; '024 123 4567' -> '0241234567'; None if too short."""
+    if not raw:
+        return None
+    raw = re.split(r"[;,]|(?i:\s*(?:ext\.?|x)\s*\d+$)", raw.strip())[0].strip()
+    digits = re.sub(r"\D", "", raw)
+    if raw.startswith("+"):
+        return "+" + digits if len(digits) >= MIN_DIGITS else None
+    if digits.startswith("00"):
+        return "+" + digits[2:] if len(digits) - 2 >= MIN_DIGITS else None
+    return digits if len(digits.lstrip("0")) >= MIN_DIGITS else None
+
+
+def _clean_name(name: Optional[str]) -> str:
+    name = re.sub(r"\s+", " ", (name or "").strip().lstrip("~").strip())
+    return "" if re.fullmatch(r"[\d\s+\-().]*", name) else name  # a "name" that is only a number is no name
+
+
+def cards_from_numbers(pairs: Iterable[tuple[Optional[str], Optional[str]]]) -> list[tuple[str, str]]:
+    """[(name, number)] from (name, raw number) pairs: one card per number (first name wins), sorted by name."""
+    found: dict[str, tuple[str, str]] = {}
+    for name, raw in pairs:
+        name, tel = _clean_name(name), clean_tel(raw)
+        if name and tel:
+            found.setdefault(number_key(tel), (name, tel))
+    return sorted(found.values(), key=lambda c: (c[0].casefold(), c[1]))
+
+
+def merge_cards(*lists: Iterable[tuple[str, str]]) -> list[tuple[str, str]]:
+    """All the cards, one per number: the first list that has a number gives its name."""
+    return cards_from_numbers(c for cards in lists for c in cards)
+
+
+def people(cards: Iterable[tuple[str, str]]) -> int:
+    return len({name for name, _ in cards})
+
+
+def by_person(cards: Iterable[tuple[str, str]]) -> dict[str, list[str]]:
+    """{name: [numbers]}, in the cards' order."""
+    out: dict[str, list[str]] = {}
+    for name, tel in cards:
+        out.setdefault(name, []).append(tel)
+    return out
+
+
 def card_digits(jid: Optional[str]) -> Optional[str]:
     """The number of a phone-number WhatsApp ID ('233241234567@s.whatsapp.net'); None for groups, LIDs, etc."""
     if not jid:
@@ -181,23 +237,18 @@ def card_digits(jid: Optional[str]) -> Optional[str]:
 
 
 def contact_cards(pairs: Iterable[tuple[Optional[str], Optional[str]]]) -> list[tuple[str, str]]:
-    """[(name, digits)] from (phone-number jid, name) pairs: one card per number (first name wins), sorted by
+    """[(name, "+digits")] from (phone-number jid, name) pairs: one card per number (first name wins), sorted by
     name. Names that are only a number, and IDs without a phone number (LIDs, groups), are left out."""
-    found: dict[str, str] = {}
-    for jid, name in pairs:
-        name = re.sub(r"\s+", " ", (name or "").strip().lstrip("~").strip())
-        digits = card_digits(jid)
-        if digits and name and not re.fullmatch(r"[\d\s+\-().]+", name):
-            found.setdefault(digits, name)
-    return sorted(((n, d) for d, n in found.items()), key=lambda c: (c[0].casefold(), c[1]))
+    return cards_from_numbers((name, "+" + d) for jid, name in pairs if (d := card_digits(jid)))
 
 
 def write_vcards(cards: Iterable[tuple[str, str]]) -> str:
-    """vCard 3.0 text (CRLF, UTF-8), one card per (name, digits); Android and iPhone Contacts import it."""
+    """vCard 3.0 text (CRLF, UTF-8), one card per person with all their numbers; Android and iPhone Contacts import it."""
     esc = lambda v: v.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,")  # noqa: E731
     lines: list[str] = []
-    for name, digits in cards:
-        lines += ["BEGIN:VCARD", "VERSION:3.0", f"FN:{esc(name)}", f"N:;{esc(name)};;;", f"TEL;TYPE=CELL:+{digits}", "END:VCARD"]
+    for name, tels in by_person(cards).items():
+        lines += ["BEGIN:VCARD", "VERSION:3.0", f"FN:{esc(name)}", f"N:;{esc(name)};;;",
+                  *(f"TEL;TYPE=CELL:{t}" for t in tels), "END:VCARD"]
     return "\r\n".join(lines) + ("\r\n" if lines else "")
 
 
@@ -205,5 +256,10 @@ def save_vcards(path: Path, cards: list[tuple[str, str]]) -> None:
     path.write_bytes(write_vcards(cards).encode("utf-8"))
 
 
+def read_cards(path: Path | str) -> list[tuple[str, str]]:
+    """[(name, number)] back from a .vcf: one card per number."""
+    return cards_from_numbers((name, t) for name, tels in parse_vcards(read_text(Path(path))) for t in tels)
+
+
 def book_from_cards(cards: Iterable[tuple[str, str]]) -> PhoneBook:
-    return PhoneBook([(name, ["+" + digits]) for name, digits in cards])
+    return PhoneBook([(name, [tel]) for name, tel in cards])

@@ -140,7 +140,7 @@ def test_write():
         ("12345@s.whatsapp.net", "Too short"),
     ])
     check("contact_cards: one per number, sorted, cleaned", cards == [
-        ("Ama, \"Mama\"; Mensah\\", "233241234567"), ("Kofi B", "447700900123")], str(cards))
+        ("Ama, \"Mama\"; Mensah\\", "+233241234567"), ("Kofi B", "+447700900123")], str(cards))
     text = vcard.write_vcards(cards)
     check("write_vcards: vCard 3.0, CRLF, escaped", text.startswith("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ama\\, \"Mama\"\\; Mensah\\\\\r\n")
           and "\r\nTEL;TYPE=CELL:+447700900123\r\n" in text and text.endswith("END:VCARD\r\n") and "\n" not in text.replace("\r\n", ""))
@@ -150,6 +150,29 @@ def test_write():
     book = vcard.book_from_cards(cards)
     check("book_from_cards: looks names up by WhatsApp ID", book.lookup("447700900123@s.whatsapp.net") == "Kofi B")
     check("no cards, empty file", vcard.write_vcards([]) == "")
+
+    # a phone's own address book: numbers as people saved them
+    check("clean_tel: international, 00, local and too short",
+          [vcard.clean_tel(x) for x in ("+233 24-123 4567", "00447700900123", "024 123 4567", "(415) 555-1234 ext 9", "123", None)]
+          == ["+233241234567", "+447700900123", "0241234567", "4155551234", None, None])
+    book_cards = vcard.cards_from_numbers([
+        ("Ama Mensah", "+233 24 123 4567"), ("Ama Mensah", "020 000 0001"),  # one person, two numbers
+        ("Kofi", "024 123 4567"),  # the same number as Ama's first, written locally: Ama keeps it
+        ("", "0200000002"), ("Yaw", ""), ("Esi", "0300000003")])
+    check("cards_from_numbers: one card per number (local and +233 forms match), nameless left out", book_cards == [
+        ("Ama Mensah", "+233241234567"), ("Ama Mensah", "0200000001"), ("Esi", "0300000003")], str(book_cards))
+    text2 = vcard.write_vcards(book_cards)
+    check("write_vcards: one card per person, with all their numbers",
+          text2.count("BEGIN:VCARD") == 2 and "TEL;TYPE=CELL:+233241234567\r\nTEL;TYPE=CELL:0200000001\r\n" in text2, text2)
+    tmp = Path(tempfile.mkdtemp(prefix="wv-vcf-"))
+    vcard.save_vcards(tmp / "c.vcf", book_cards)
+    check("read_cards: the same cards back, local numbers kept local", vcard.read_cards(tmp / "c.vcf") == book_cards,
+          str(vcard.read_cards(tmp / "c.vcf")))
+    merged = vcard.merge_cards([("Ama (phone)", "0241234567")], cards)
+    check("merge_cards: the first list's name wins for a number, others are added",
+          merged == [("Ama (phone)", "0241234567"), ("Kofi B", "+447700900123")], str(merged))
+    check("people: counts names, not numbers", vcard.people(book_cards) == 2)
+    check("book_from_cards: a local number still finds the WhatsApp ID", vcard.book_from_cards(book_cards).lookup("233200000001@s.whatsapp.net") == "Ama Mensah")
 
 
 if __name__ == "__main__":

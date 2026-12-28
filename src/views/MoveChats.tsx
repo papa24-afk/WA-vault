@@ -264,7 +264,7 @@ export default function MoveChats({ outDir, dir, onDir, onBackup, picks, onPick 
                 action={<Button size="sm" variant="primary" icon={RotateCcw} disabled={!android} onClick={() => android && setScreen({ kind: "restore", archive: android })}>Restore</Button>}>
                 <p>Same phone number on the new phone. Install WhatsApp there but don't open it, then connect it.</p>
                 <p>{android?.contacts
-                  ? `The old phone's ${n(android.contacts.count)} contact names are copied too, so chats show names.`
+                  ? `The old phone's ${n(android.contacts.count)} contact names go into the new phone's Contacts too, so chats show names.`
                   : "Contacts usually come back with your Google account. If chats show numbers, sign in to it on the new phone."}</p>
               </MoveStep>
             </div>
@@ -323,7 +323,8 @@ export default function MoveChats({ outDir, dir, onDir, onBackup, picks, onPick 
               {/* 4. Restore (iPhone -> Android only; the other way restores in step 3) */}
               {toAndroid && (
                 <MoveStep n={4} title="Restore on the Android phone">
-                  <p>Clear WhatsApp's data on the phone, then restore. WA-Vault copies the contact names too and shows you how after step 3.</p>
+                  <p>Clear WhatsApp's data on the phone, then restore. WA-Vault adds the iPhone's contact names to the phone's Contacts too.
+                    Chats already restored there? Step 3's last screen can add just the names.</p>
                 </MoveStep>
               )}
             </div>

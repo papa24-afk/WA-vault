@@ -60,7 +60,7 @@
   <tr>
     <td width="50%">
       <img src="docs/screenshots/03-android-configure.png" alt="Backup Configuration" />
-      <p align="center"><sub><b>Configure &amp; Extract</b> — 64-digit key entry, optional contacts <code>.vcf</code>, media toggles</sub></p>
+      <p align="center"><sub><b>Configure &amp; Extract</b> — 64-digit key entry, media and contacts toggles</sub></p>
     </td>
     <td width="50%">
       <img src="docs/screenshots/04-archives.png" alt="Archives Manager" />
@@ -128,7 +128,7 @@ iPhone chats → Android: Decrypt Android archive's crypt15 → Back up iPhone (
 
 ### Move chats (guided)
 
-The **Move chats** page in the sidebar starts with two choices: **From** (the phone the chats are on) and **To** (the phone they're going to), iPhone or Android for each. Nothing is preselected. Each pick shows a walkthrough on a drawn phone that looks like the one picked (an Android phone or an iPhone), with the steps to do on it: the WhatsApp backup with a 64-digit key and *Allow USB debugging* on an Android phone, *Trust This Computer* and Find My on an iPhone, then restoring and importing the contact names. The screens are simple drawings, not screenshots. **Start** opens a checklist for that pair:
+The **Move chats** page in the sidebar starts with two choices: **From** (the phone the chats are on) and **To** (the phone they're going to), iPhone or Android for each. Nothing is preselected. Each pick shows a walkthrough on a drawn phone that looks like the one picked (an Android phone or an iPhone), with the steps to do on it: the WhatsApp backup with a 64-digit key and *Allow USB debugging* on an Android phone, *Trust This Computer* and Find My on an iPhone, then restoring (with the contact names on an Android phone, or importing them on an iPhone). The screens are simple drawings, not screenshots. **Start** opens a checklist for that pair:
 
 - **iPhone → Android:** 1. back up the Android phone (WhatsApp with the 64-digit key backup; no chats needed), 2. back up the iPhone, 3. move the chats (opens Move to Android with both archives chosen), 4. restore on the Android phone.
 - **Android → iPhone:** 1. back up the Android phone, 2. the iPhone is backed up automatically when the move starts, 3. move the chats and restore the iPhone (opens Move to iPhone).
@@ -172,14 +172,22 @@ A connected iPhone is reached through Apple's device service (`127.0.0.1:27015`)
 
 ### Contact names on the new phone
 
-WhatsApp shows names only from the phone's own Contacts app, and moving chats doesn't move an address book, so a moved chat would show a phone number. WA-Vault saves the names the old phone showed as a vCard 3.0 file next to the archive:
+WhatsApp shows names only from the phone's own Contacts app, and moving chats doesn't move an address book, so a moved chat would show a phone number. So **every backup saves the phone's contacts too** (switch **Contacts** on the backup screen, on by default; engine `backup --no-contacts` to skip it), and moves and restores carry them to the new phone. They're saved as a vCard 3.0 file next to the archive:
 
-- **iPhone → Android:** `Contacts from iPhone.vcf`, from the iPhone's chat and group member names (`ZPARTNERNAME`, `ZCONTACTNAME`). Contacts stored by LID get their number from the Android backup's `jid_map`. WA-Vault's own viewer of the moved archive uses these names too.
-- **Android → iPhone:** `Contacts from Android.vcf`, from the Android side's saved names (`wa.db`) or, without those, the names people set on WhatsApp.
-- **Android backups:** `Contacts.vcf`, the phone's saved names from `wa.db`, for an Android → Android restore.
-- **Restore to an Android phone** copies the file to the phone's `Download` folder (switch **Copy contact names to the phone**; on by default after a move) and the done screen says how to import it: **Files → Download →** tap the file **→ Contacts**. An iPhone can't receive files over the cable, so for an iPhone the file stays in the archive folder: email it to yourself and open it on the iPhone, or import it at icloud.com/contacts.
-- Only people whose phone number is known are included (one card per number). Names that are just a number, groups and LID-only contacts are left out.
-- Tests: `test_vcard.py`, `test_to_android.py`, `test_transfer.py` and `test_restore.py` (writing, the numbers LIDs map to, the copy to `Download`, `--no-contacts`).
+- **Android backups:** `Contacts.vcf`, everything in the phone's Contacts app, read over USB debugging with Android's `content` tool (names and numbers only), plus any names only WhatsApp had (`wa.db`). A phone that won't share them doesn't stop the backup. Backups made from files on the PC have only the `wa.db` names (or a `.vcf` you add).
+- **iPhone backups:** `Contacts.vcf`, from the iPhone's own address book in the backup (`HomeDomain/Library/AddressBook/AddressBook.sqlitedb`, decrypted with the backup password when it's encrypted). The copy WA-Vault reads it from is deleted afterwards; only the `.vcf` is kept.
+- **iPhone → Android:** `Contacts from iPhone.vcf`, the iPhone's contacts plus its chat and group member names (`ZPARTNERNAME`, `ZCONTACTNAME`). Contacts stored by LID get their number from the Android backup's `jid_map`. WA-Vault's own viewer of the moved archive uses these names too.
+- **Android → iPhone:** `Contacts from Android.vcf`, the Android backup's saved contacts plus the Android side's WhatsApp names (`wa.db`) or, without those, the names people set on WhatsApp.
+- Numbers are kept as saved: international ones as `+digits`, local ones (`024…`) as typed, since a PC can't tell their country. One card per person, with all their numbers.
+- **Restore to an Android phone adds the names to its Contacts app itself** (step **Adding contact names**; switch **Add contact names to the phone**, on by default). Nothing to import. It goes over USB debugging with Android's `content` tool: adb's shell is allowed to read and write contacts, so no root and no app on the phone are needed.
+  - Saved on the phone only: Samsung's **Phone** storage on Samsung phones, device contacts elsewhere. Never added to a Google account.
+  - Numbers the phone already has are skipped (matched on their last 9 digits, so `+233 20…` and `020…` count as the same), so running it twice adds nothing.
+  - **Chats already restored?** In **Archives**, open the moved archive's **⋯ → Add contact names to a phone**, or use the link on the move's last screen. Engine: `add-contacts --job DIR [--serial S]`.
+  - If a phone won't take them (say, a future Android version blocks it), the `.vcf` goes to the phone's `Download` folder instead, and the done screen says how to open it there. If only some fail, only those go in the file.
+  - WhatsApp still needs permission to read Contacts: allow it when it asks.
+- **To an iPhone**, a PC can't add contacts over the cable, so the file stays in the archive folder: email it to yourself and open it on the iPhone (**Add All Contacts**), or import it at icloud.com/contacts.
+- Only people whose phone number is known are included. Names that are just a number, groups and LID-only contacts are left out. When the old phone's Contacts and WhatsApp disagree on a name, the Contacts name wins.
+- Tests: `test_vcard.py`, `test_to_android.py`, `test_transfer.py` and `test_restore.py`. They run against a simulated Contacts app (reading the whole book, names added, duplicates skipped, a person with two numbers, Samsung vs other phones, a phone that refuses, one name failing half-way, `--no-contacts`) and synthetic iPhone address books in plain and encrypted backups.
 
 ### Archives
 
@@ -320,7 +328,7 @@ Other Android phones should work but haven't been tested yet. If you try one, pl
 - **iPhone:** Needs Apple's iPhone driver (WA-Vault installs it on request) and a cable, or a backup already on this PC. Backing up and restoring a connected iPhone directly isn't tested on a real iPhone yet; the tests use a simulated device, plus a check against a real encrypted iPhone backup.
 - **Move to iPhone (Android → iPhone):** Not yet tested on real phones; the automated tests use synthetic backups and a simulated device. It restores the whole iPhone from the backup made at the start, so anything new on the iPhone during the move isn't kept. Needs Apple's iPhone driver (WA-Vault installs it on request), Find My off, and a cable. WhatsApp Business archives go to WhatsApp Business on the iPhone.
 - **iPhone chats → Android:** Tested on real phones, iPhone 12 → Galaxy Note 10+: WhatsApp restored the merged backup. Other phones and WhatsApp versions aren't tested yet; the automated tests use a database with the real WhatsApp 2.26 layout and a crypt15 header laid out like a real one. The restored phone only has the Android archive's chats plus the iPhone's, so use a fresh Android archive. "Only the iPhone chats" is what that real test used, so it was restored by WhatsApp too.
-- **Contact names after a move:** the `.vcf` with the old phone's names is new and not yet tested on real phones (automated tests only). Before it, the real iPhone → Android test showed numbers instead of names. Importing it is a step you do on the phone; WhatsApp then needs permission to read Contacts.
+- **Contact names after a move:** saving the phone's contacts with each backup and adding them to an Android phone's Contacts are new and not yet tested on real phones (automated tests with a simulated Contacts app and synthetic iPhone address books only). Before it, the real iPhone → Android test showed numbers instead of names. For an iPhone, importing the `.vcf` is still a step you do yourself. Either way WhatsApp needs permission to read Contacts.
 - **Android → Android and iPhone → iPhone** in Move chats use the existing backup and restore; the iPhone → iPhone restore is the direct iPhone restore described above (not yet tested on a real iPhone).
 - **Licence of a bundled library:** Everything that talks to a connected iPhone (backup, restore, Move to iPhone) uses [pymobiledevice3](https://github.com/doronz88/pymobiledevice3), which is licensed **GPL-3.0-or-later** and is bundled into `wa-vault-engine.exe`. Distributing builds that include it means meeting the GPL-3.0's terms for that engine.
-- **Contact Names:** On Android, names come from `wa.db` when included in the backup (WhatsApp 2.26+). Otherwise, provide a `.vcf` exported from your phone's Contacts app or Google Contacts (**Contact names → Add .vcf**, or `--contacts-vcf` / `--country-code` on the engine) to match names to phone numbers offline. Without either, chats display phone numbers. Tests: `python -I sidecar/tests/test_vcard.py`.
+- **Contact Names:** On Android, names come from the phone's Contacts app (read during a backup from the phone) and from `wa.db` when included in the backup (WhatsApp 2.26+). For a backup made from files on the PC, you can add a `.vcf` exported from your phone's Contacts app or Google Contacts (**Contact names → Add .vcf**, or `--contacts-vcf` / `--country-code` on the engine) to match names to phone numbers offline. Without any of these, chats display phone numbers. Tests: `python -I sidecar/tests/test_vcard.py`.
