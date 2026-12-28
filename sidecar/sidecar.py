@@ -43,7 +43,7 @@ from wavault.adb import Adb, AdbError, local_tree_size
 from wavault.protocol import (ANDROID_STAGES, IOS_STAGES, RESTORE_IOS_STAGES, RESTORE_IPHONE_STAGES, RESTORE_STAGES,
                               TO_ANDROID_STAGES, TRANSFER_STAGES, Pipeline, emit, log, warn)
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 STALE_HOURS = 24
 
 

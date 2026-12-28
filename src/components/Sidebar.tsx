@@ -59,7 +59,7 @@ export default function Sidebar({ view, onChange, archiveCount }: { view: View; 
         })}
       </nav>
 
-      <div className="mt-auto px-2 text-[11px] text-fg-4">Version 1.2.0</div>
+      <div className="mt-auto px-2 text-[11px] text-fg-4">Version 1.3.0</div>
     </aside>
   );
 }

@@ -8,7 +8,7 @@
 
   <p>
     <a href="https://github.com/papa24-afk/WA-vault/releases/latest">
-      <img src="https://img.shields.io/badge/release-v1.2.0-22c55e?style=for-the-badge&logo=github" alt="Release v1.2.0" />
+      <img src="https://img.shields.io/badge/release-v1.3.0-22c55e?style=for-the-badge&logo=github" alt="Release v1.3.0" />
     </a>
     <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0ea5e9?style=for-the-badge&logo=windows" alt="Windows 10/11" />
     <img src="https://img.shields.io/badge/stack-Tauri%202%20%2B%20React%2019%20%2B%20Python-f59e0b?style=for-the-badge" alt="Tauri 2 + React 19 + Python" />
